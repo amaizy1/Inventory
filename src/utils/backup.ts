@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { db, setLastBackupAt } from '../db/catalogueDb';
 import type { BackupManifestPhoto, BackupPayload, DesignPhoto, RestoreSummary } from '../types/catalogue';
-import { blobToDataUrl, dataUrlToBlob, triggerBlobDownload } from './imageUtils';
+import { blobToDataUrl, dataUrlToBlob, getPhotoBlob, triggerBlobDownload } from './imageUtils';
 
 function safeSegment(value: string): string {
   return value.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'item';
@@ -39,9 +39,11 @@ export async function exportZipBackup(
     const ext = p.mimeType === 'image/png' ? 'png' : p.mimeType === 'image/webp' ? 'webp' : 'jpg';
     const relativePath = `images/${folderName}/${p.id}.${ext}`;
 
+    const photoBlob = getPhotoBlob(p);
+    if (!photoBlob) continue;
     onProgress?.(`Packing photo ${i + 1} of ${photos.length}...`);
     if (imagesFolder) {
-      imagesFolder.file(`${folderName}/${p.id}.${ext}`, p.blob);
+      imagesFolder.file(`${folderName}/${p.id}.${ext}`, photoBlob);
     }
 
     manifestPhotos.push({
@@ -94,8 +96,10 @@ export async function exportJsonBackup(
   const manifestPhotos: BackupManifestPhoto[] = [];
   for (let i = 0; i < photos.length; i++) {
     const p = photos[i];
+    const photoBlob = getPhotoBlob(p);
+    if (!photoBlob) continue;
     onProgress?.(`Encoding photo ${i + 1} of ${photos.length}...`);
-    const dataUrl = await blobToDataUrl(p.blob);
+    const dataUrl = await blobToDataUrl(photoBlob);
     manifestPhotos.push({
       id: p.id,
       variantId: p.variantId,
@@ -276,14 +280,15 @@ export async function restoreFromParsedBackup(
       if (!blob) continue;
 
       const mappedMainId = mainIdRemap.get(p.mainDesignId) ?? p.mainDesignId;
+      const bytes = await blob.arrayBuffer();
       photosToPut.push({
         id: p.id,
         variantId: p.variantId,
         mainDesignId: mappedMainId,
-        blob,
+        bytes,
         mimeType: p.mimeType || blob.type || 'image/jpeg',
         fileName: p.fileName || `${p.id}.jpg`,
-        sizeBytes: blob.size,
+        sizeBytes: bytes.byteLength,
         width: p.width || 0,
         height: p.height || 0,
         sortOrder: p.sortOrder ?? 0,

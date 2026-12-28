@@ -24,6 +24,7 @@ import type {
   VariantWithDetails,
 } from './types/catalogue';
 import { t } from './utils/i18n';
+import { getPhotoBlob } from './utils/imageUtils';
 import { AddDesignSheet } from './components/AddDesignSheet';
 import { MainDesignDetailSheet } from './components/MainDesignDetailSheet';
 import { VariantDetailSheet } from './components/VariantDetailSheet';
@@ -35,6 +36,8 @@ import { SettingsView } from './views/SettingsView';
 export default function App() {
   const isOnline = useOnlineStatus();
   const [ready, setReady] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [lang, setLang] = useState<LanguageMode>('en');
   const [designsViewMode, setDesignsViewMode] = useState<DesignsViewMode>('numbers');
@@ -60,6 +63,21 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  // Re-sync IndexedDB whenever the installed app comes back to foreground on Android/iOS
+  useEffect(() => {
+    const bump = () => {
+      if (document.visibilityState === 'visible') {
+        setRefreshTick((n) => n + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', bump);
+    window.addEventListener('pageshow', bump);
+    return () => {
+      document.removeEventListener('visibilitychange', bump);
+      window.removeEventListener('pageshow', bump);
+    };
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -68,9 +86,15 @@ export default function App() {
         const savedLang = await getLanguagePreference();
         if (!cancelled) {
           setLang(savedLang);
+          setDbError(null);
         }
       } catch (err) {
         console.error('Catalogue init error:', err);
+        if (!cancelled) {
+          setDbError(
+            'Device offline storage (IndexedDB) could not open. Exit Private/Incognito mode and reload the app.',
+          );
+        }
       } finally {
         if (!cancelled) setReady(true);
       }
@@ -80,33 +104,42 @@ export default function App() {
     };
   }, []);
 
-  // Reactive live IndexedDB queries
-  const mainDesigns = useLiveQuery(() => db.mainDesigns.toArray(), [], []);
-  const variants = useLiveQuery(() => db.variants.toArray(), [], []);
-  const photos = useLiveQuery(() => db.photos.toArray(), [], []);
+  // Reactive live IndexedDB queries (re-run on foreground resume too)
+  const mainDesigns = useLiveQuery(async () => db.mainDesigns.toArray(), [refreshTick], undefined);
+  const variants = useLiveQuery(async () => db.variants.toArray(), [refreshTick], undefined);
+  const photos = useLiveQuery(async () => db.photos.toArray(), [refreshTick], undefined);
+
+  const dataLoading = mainDesigns === undefined || variants === undefined || photos === undefined;
+  const safeMainDesigns = mainDesigns ?? [];
+  const safeVariants = variants ?? [];
+  const safePhotos = photos ?? [];
 
   const { mainGroups, allVariants, availableColors, totalPhotoBytes, variantById, groupById } =
     useMemo(() => {
       const photosByVariant = new Map<string, DesignPhoto[]>();
       let bytes = 0;
 
-      for (const p of photos) {
-        bytes += p.sizeBytes || p.blob?.size || 0;
+      for (const p of safePhotos) {
+        const reconstructedBlob = getPhotoBlob(p);
+        const normalizedPhoto: DesignPhoto = reconstructedBlob
+          ? { ...p, blob: reconstructedBlob }
+          : p;
+        bytes += p.sizeBytes || p.bytes?.byteLength || reconstructedBlob?.size || 0;
         const bucket = photosByVariant.get(p.variantId);
-        if (bucket) bucket.push(p);
-        else photosByVariant.set(p.variantId, [p]);
+        if (bucket) bucket.push(normalizedPhoto);
+        else photosByVariant.set(p.variantId, [normalizedPhoto]);
       }
 
       for (const bucket of photosByVariant.values()) {
         bucket.sort((a, b) => a.sortOrder - b.sortOrder);
       }
 
-      const mainMap = new Map(mainDesigns.map((m) => [m.id, m]));
+      const mainMap = new Map(safeMainDesigns.map((m) => [m.id, m]));
       const variantDetailsList: VariantWithDetails[] = [];
       const variantsByMain = new Map<string, VariantWithDetails[]>();
       const colorStats = new Map<string, { name: string; hex: string; count: number }>();
 
-      for (const v of variants) {
+      for (const v of safeVariants) {
         const parent = mainMap.get(v.mainDesignId);
         if (!parent) continue;
         const vPhotos = photosByVariant.get(v.id) ?? [];
@@ -138,7 +171,7 @@ export default function App() {
       // Default sort variants newest first
       variantDetailsList.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-      const groups: MainDesignWithDetails[] = mainDesigns
+      const groups: MainDesignWithDetails[] = safeMainDesigns
         .map((m) => {
           const vList = (variantsByMain.get(m.id) ?? []).sort((a, b) =>
             a.designNumber.localeCompare(b.designNumber, undefined, { numeric: true }),
@@ -162,7 +195,7 @@ export default function App() {
         variantById: new Map(variantDetailsList.map((v) => [v.id, v])),
         groupById: new Map(groups.map((g) => [g.id, g])),
       };
-    }, [mainDesigns, variants, photos]);
+    }, [safeMainDesigns, safeVariants, safePhotos]);
 
   const activeVariant = selectedVariantId ? (variantById.get(selectedVariantId) ?? null) : null;
   const activeGroup = selectedMainId ? (groupById.get(selectedMainId) ?? null) : null;
@@ -177,7 +210,7 @@ export default function App() {
   };
 
   const openAddColor = (mainDesignId?: string) => {
-    setAddSheetMode(mainDesigns.length > 0 ? 'existing' : 'new');
+    setAddSheetMode(safeMainDesigns.length > 0 ? 'existing' : 'new');
     setAddSheetMainId(mainDesignId);
     setAddSheetOpen(true);
   };
@@ -260,7 +293,12 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 mx-auto w-full max-w-7xl px-0.5 pt-2 sm:pt-3 pb-20 md:pb-10">
-        {!ready ? (
+        {dbError ? (
+          <div className="mx-1 mb-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm font-medium text-[#B91C1C]">
+            {dbError}
+          </div>
+        ) : null}
+        {!ready || dataLoading ? (
           <div className="flex flex-col items-center justify-center py-24 text-center">
             <div className="h-7 w-7 rounded-full border-2 border-[#D4D7DF] border-t-[#1D2B4F] animate-spin" />
             <p className="mt-3 text-sm font-medium text-[#555963]">Loading offline catalogue...</p>
@@ -271,7 +309,7 @@ export default function App() {
               <HomeView
                 mainGroups={mainGroups}
                 allVariants={allVariants}
-                totalPhotoCount={photos.length}
+                totalPhotoCount={safePhotos.length}
                 totalPhotoBytes={totalPhotoBytes}
                 availableColors={availableColors}
                 lang={lang}
@@ -321,9 +359,9 @@ export default function App() {
 
             {activeTab === 'settings' ? (
               <SettingsView
-                mainDesignCount={mainDesigns.length}
-                variantCount={variants.length}
-                photoCount={photos.length}
+                mainDesignCount={safeMainDesigns.length}
+                variantCount={safeVariants.length}
+                photoCount={safePhotos.length}
                 photoBytes={totalPhotoBytes}
                 lang={lang}
                 onChangeLang={setLang}
@@ -413,12 +451,13 @@ export default function App() {
         open={addSheetOpen}
         initialMode={addSheetMode}
         initialMainDesignId={addSheetMainId}
-        existingMainDesigns={mainDesigns}
-        existingVariants={variants}
+        existingMainDesigns={safeMainDesigns}
+        existingVariants={safeVariants}
         lang={lang}
         onClose={() => setAddSheetOpen(false)}
         onSaved={(message) => {
           setAddSheetOpen(false);
+          setRefreshTick((n) => n + 1);
           notify(message);
         }}
       />

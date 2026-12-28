@@ -85,33 +85,38 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
   const cameraInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const draftUrlsRef = useRef<string[]>([]);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    const effectiveMode =
-      initialMode === 'existing' && existingMainDesigns.length > 0 ? 'existing' : 'new';
-    setMode(effectiveMode);
-    setMainDesignCode(suggestNextMainCode(existingMainDesigns));
-    setTitle('');
-    setDescription('');
-    setSelectedMainId(
-      initialMainDesignId && existingMainDesigns.some((m) => m.id === initialMainDesignId)
-        ? initialMainDesignId
-        : (existingMainDesigns[0]?.id ?? ''),
-    );
-    setRows([createEmptyRow('#B91C1C')]);
-    setError(null);
-    setSaving(false);
+    // Initialize form ONLY when opening fresh, never wipe typed fields mid-entry
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const effectiveMode =
+        initialMode === 'existing' && existingMainDesigns.length > 0 ? 'existing' : 'new';
+      setMode(effectiveMode);
+      setMainDesignCode(suggestNextMainCode(existingMainDesigns));
+      setTitle('');
+      setDescription('');
+      setSelectedMainId(
+        initialMainDesignId && existingMainDesigns.some((m) => m.id === initialMainDesignId)
+          ? initialMainDesignId
+          : (existingMainDesigns[0]?.id ?? ''),
+      );
+      setRows([createEmptyRow('#B91C1C')]);
+      setError(null);
+      setSaving(false);
+    }
 
     return () => {
       document.body.style.overflow = prevOverflow;
-      for (const u of draftUrlsRef.current) {
-        URL.revokeObjectURL(u);
-      }
-      draftUrlsRef.current = [];
     };
   }, [open, initialMode, initialMainDesignId, existingMainDesigns]);
 
@@ -341,7 +346,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-5">
+        <form id="add-design-form" onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-5">
           {/* Mode Switcher */}
           {existingMainDesigns.length > 0 ? (
             <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#ECEEF3] p-1">
@@ -676,12 +681,9 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
             {t('cancel', lang, true)}
           </button>
           <button
-            type="button"
+            type="submit"
+            form="add-design-form"
             disabled={saving}
-            onClick={(e) => {
-              const form = (e.currentTarget.closest('[role="dialog"]')?.querySelector('form')) as HTMLFormElement | null;
-              form?.requestSubmit();
-            }}
             className="flex-1 min-h-[48px] rounded-xl bg-[#1D2B4F] px-5 text-sm font-semibold text-white hover:bg-[#15203B] active:scale-[0.99] disabled:opacity-60 transition-all"
           >
             {saving ? t('saving', lang, true) : t('saveDesign', lang, true)}

@@ -28,7 +28,22 @@ export class GarmentCatalogueDB extends Dexie {
 
 export const db = new GarmentCatalogueDB();
 
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (navigator.storage?.persist) {
+      const already = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+      if (already) return true;
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // Ignore unsupported browsers
+  }
+  return false;
+}
+
 export async function ensureInitialSeed(): Promise<void> {
+  await db.open();
+  void requestPersistentStorage();
   // Keep catalogue completely empty by default (zero preloaded records or sample photos)
   const existing = await db.meta.get('initialized_v1');
   if (!existing) {
@@ -147,7 +162,7 @@ export async function createMainDesignWithVariants(input: {
         id: createId(),
         variantId,
         mainDesignId,
-        blob: compressed.blob,
+        bytes: compressed.bytes,
         mimeType: compressed.mimeType,
         fileName: file.name || `${vInput.designNumber.trim()}_${pIdx + 1}.jpg`,
         sizeBytes: compressed.sizeBytes,
@@ -159,11 +174,19 @@ export async function createMainDesignWithVariants(input: {
     }
   }
 
+  await db.open();
   await db.transaction('rw', db.mainDesigns, db.variants, db.photos, async () => {
     await db.mainDesigns.put(mainDesign);
     if (variantsToAdd.length) await db.variants.bulkPut(variantsToAdd);
     if (photosToAdd.length) await db.photos.bulkPut(photosToAdd);
   });
+
+  // Verify the record actually committed to IndexedDB before reporting success
+  const savedCheck = await db.mainDesigns.get(mainDesignId);
+  if (!savedCheck) {
+    throw new Error('Device storage did not save this design. Check browser storage permission or exit Private/Incognito mode.');
+  }
+  void requestPersistentStorage();
 
   return mainDesignId;
 }
@@ -221,7 +244,7 @@ export async function addVariantsToMainDesign(
         id: createId(),
         variantId,
         mainDesignId,
-        blob: compressed.blob,
+        bytes: compressed.bytes,
         mimeType: compressed.mimeType,
         fileName: file.name || `${vInput.designNumber.trim()}_${pIdx + 1}.jpg`,
         sizeBytes: compressed.sizeBytes,
@@ -233,11 +256,21 @@ export async function addVariantsToMainDesign(
     }
   }
 
+  await db.open();
   await db.transaction('rw', db.mainDesigns, db.variants, db.photos, async () => {
     await db.variants.bulkPut(variantsToAdd);
     if (photosToAdd.length) await db.photos.bulkPut(photosToAdd);
     await db.mainDesigns.update(mainDesignId, { updatedAt: new Date().toISOString() });
   });
+
+  // Verify at least the first added variant persisted
+  if (createdIds[0]) {
+    const savedCheck = await db.variants.get(createdIds[0]);
+    if (!savedCheck) {
+      throw new Error('Device storage did not save the new color. Check browser storage permission.');
+    }
+  }
+  void requestPersistentStorage();
 
   return createdIds;
 }
@@ -297,7 +330,7 @@ export async function addPhotosToVariant(variantId: string, files: File[]): Prom
       id: createId(),
       variantId,
       mainDesignId: variant.mainDesignId,
-      blob: compressed.blob,
+      bytes: compressed.bytes,
       mimeType: compressed.mimeType,
       fileName: file.name || `${variant.designNumber}_${maxOrder + i + 2}.jpg`,
       sizeBytes: compressed.sizeBytes,
@@ -308,10 +341,12 @@ export async function addPhotosToVariant(variantId: string, files: File[]): Prom
     });
   }
 
+  await db.open();
   await db.transaction('rw', db.photos, db.variants, async () => {
     await db.photos.bulkPut(newPhotos);
     await db.variants.update(variantId, { updatedAt: new Date().toISOString() });
   });
+  void requestPersistentStorage();
 
   return newPhotos.length;
 }

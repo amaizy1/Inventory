@@ -190,7 +190,7 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   };
 
   const handleDownload = () => {
-    if (!activePhoto) return;
+    if (!activePhoto?.blob) return;
     triggerBlobDownload(activePhoto.blob, activePhoto.fileName || `${designNumber}_${colorName}.jpg`);
   };
 

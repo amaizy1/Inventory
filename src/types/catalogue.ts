@@ -30,7 +30,8 @@ export interface DesignPhoto {
   id: string;
   variantId: string;
   mainDesignId: string;
-  blob: Blob;
+  blob?: Blob;
+  bytes?: ArrayBuffer;
   mimeType: string;
   fileName: string;
   sizeBytes: number;
