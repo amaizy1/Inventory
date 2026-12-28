@@ -168,7 +168,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-0.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-0.5">
               {recentGroups.map((group) => (
                 <MainDesignCard
                   key={group.id}

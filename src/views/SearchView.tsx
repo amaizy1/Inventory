@@ -219,7 +219,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               <h2 className="text-sm font-bold text-[#14161A] px-0.5 tabular-nums">
                 {t('totalMainDesigns', lang, true)} ({matchingGroups.length})
               </h2>
-              <div className="space-y-0.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-0.5">
                 {matchingGroups.map((group) => (
                   <MainDesignCard
                     key={group.id}

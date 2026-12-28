@@ -238,7 +238,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
           <p className="text-sm font-medium text-[#555963]">{t('noDesignsYet', lang, true)}</p>
         </div>
       ) : (
-        <div className="space-y-0.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-0.5">
           {filteredGroups.map((group) => (
             <MainDesignCard
               key={group.id}
