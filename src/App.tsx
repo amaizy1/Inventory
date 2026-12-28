@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Grid3X3,
@@ -33,6 +33,20 @@ import { HomeView } from './views/HomeView';
 import { SearchView } from './views/SearchView';
 import { SettingsView } from './views/SettingsView';
 
+interface AppHistoryState {
+  __gdc: true;
+  tab: NavTab;
+  designsViewMode: DesignsViewMode;
+  designsColorFilter: string;
+  selectedMainId: string | null;
+  selectedVariantId: string | null;
+  lightboxOpen: boolean;
+  addSheetOpen: boolean;
+  addSheetMode: 'new' | 'existing';
+  addSheetMainId?: string;
+  depth: number;
+}
+
 export default function App() {
   const isOnline = useOnlineStatus();
   const [ready, setReady] = useState(false);
@@ -49,6 +63,21 @@ export default function App() {
   const [addSheetMainId, setAddSheetMainId] = useState<string | undefined>(undefined);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [selectedMainId, setSelectedMainId] = useState<string | null>(null);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  // Track navigation depth so on-screen back/close buttons never exit the app
+  const depthRef = useRef(0);
+  const navStateRef = useRef<Omit<AppHistoryState, '__gdc' | 'depth'>>({
+    tab: 'home',
+    designsViewMode: 'numbers',
+    designsColorFilter: '',
+    selectedMainId: null,
+    selectedVariantId: null,
+    lightboxOpen: false,
+    addSheetOpen: false,
+    addSheetMode: 'new',
+    addSheetMainId: undefined,
+  });
 
   // Toast feedback
   const [toast, setToast] = useState<string | null>(null);
@@ -56,6 +85,144 @@ export default function App() {
   const notify = (message: string) => {
     setToast(message);
   };
+
+  // Sync latest React nav state into ref
+  useEffect(() => {
+    navStateRef.current = {
+      tab: activeTab,
+      designsViewMode,
+      designsColorFilter,
+      selectedMainId,
+      selectedVariantId,
+      lightboxOpen,
+      addSheetOpen,
+      addSheetMode,
+      addSheetMainId,
+    };
+  }, [
+    activeTab,
+    designsViewMode,
+    designsColorFilter,
+    selectedMainId,
+    selectedVariantId,
+    lightboxOpen,
+    addSheetOpen,
+    addSheetMode,
+    addSheetMainId,
+  ]);
+
+  const applyNavState = useCallback((state: Omit<AppHistoryState, '__gdc' | 'depth'>) => {
+    navStateRef.current = state;
+    setActiveTab(state.tab);
+    setDesignsViewMode(state.designsViewMode);
+    setDesignsColorFilter(state.designsColorFilter);
+    setSelectedMainId(state.selectedMainId);
+    setSelectedVariantId(state.selectedVariantId);
+    setLightboxOpen(state.lightboxOpen);
+    setAddSheetOpen(state.addSheetOpen);
+    setAddSheetMode(state.addSheetMode);
+    setAddSheetMainId(state.addSheetMainId);
+  }, []);
+
+  const pushNavState = useCallback(
+    (patch: Partial<Omit<AppHistoryState, '__gdc' | 'depth'>>) => {
+      const next: Omit<AppHistoryState, '__gdc' | 'depth'> = {
+        ...navStateRef.current,
+        ...patch,
+      };
+      const nextDepth = depthRef.current + 1;
+      depthRef.current = nextDepth;
+      const entry: AppHistoryState = { __gdc: true, depth: nextDepth, ...next };
+      try {
+        window.history.pushState(entry, '');
+      } catch {
+        // Ignore if environment restricts pushState
+      }
+      applyNavState(next);
+    },
+    [applyNavState],
+  );
+
+  const replaceNavState = useCallback(
+    (patch: Partial<Omit<AppHistoryState, '__gdc' | 'depth'>>) => {
+      const next: Omit<AppHistoryState, '__gdc' | 'depth'> = {
+        ...navStateRef.current,
+        ...patch,
+      };
+      const entry: AppHistoryState = { __gdc: true, depth: depthRef.current, ...next };
+      try {
+        window.history.replaceState(entry, '');
+      } catch {
+        // Ignore if environment restricts replaceState
+      }
+      applyNavState(next);
+    },
+    [applyNavState],
+  );
+
+  const goBackOrFallback = useCallback(
+    (fallbackPatch: Partial<Omit<AppHistoryState, '__gdc' | 'depth'>>) => {
+      const currentEntry = window.history.state as Partial<AppHistoryState> | null;
+      if (currentEntry?.__gdc && typeof currentEntry.depth === 'number' && currentEntry.depth > 0) {
+        window.history.back();
+        return;
+      }
+      applyNavState({ ...navStateRef.current, ...fallbackPatch });
+    },
+    [applyNavState],
+  );
+
+  // Initialize root history entry and handle mobile hardware Back button (popstate)
+  useEffect(() => {
+    const existing = window.history.state as Partial<AppHistoryState> | null;
+    if (existing?.__gdc && typeof existing.depth === 'number') {
+      depthRef.current = existing.depth;
+      applyNavState({
+        tab: existing.tab ?? 'home',
+        designsViewMode: existing.designsViewMode ?? 'numbers',
+        designsColorFilter: existing.designsColorFilter ?? '',
+        selectedMainId: existing.selectedMainId ?? null,
+        selectedVariantId: existing.selectedVariantId ?? null,
+        lightboxOpen: Boolean(existing.lightboxOpen),
+        addSheetOpen: Boolean(existing.addSheetOpen),
+        addSheetMode: existing.addSheetMode ?? 'new',
+        addSheetMainId: existing.addSheetMainId,
+      });
+    } else {
+      depthRef.current = 0;
+      const rootEntry: AppHistoryState = {
+        __gdc: true,
+        depth: 0,
+        ...navStateRef.current,
+      };
+      try {
+        window.history.replaceState(rootEntry, '');
+      } catch {
+        // Ignore if restricted
+      }
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      const state = event.state as Partial<AppHistoryState> | null;
+      if (state?.__gdc) {
+        depthRef.current = typeof state.depth === 'number' ? state.depth : 0;
+        applyNavState({
+          tab: state.tab ?? 'home',
+          designsViewMode: state.designsViewMode ?? 'numbers',
+          designsColorFilter: state.designsColorFilter ?? '',
+          selectedMainId: state.selectedMainId ?? null,
+          selectedVariantId: state.selectedVariantId ?? null,
+          lightboxOpen: Boolean(state.lightboxOpen),
+          addSheetOpen: Boolean(state.addSheetOpen),
+          addSheetMode: state.addSheetMode ?? 'new',
+          addSheetMainId: state.addSheetMainId,
+        });
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [applyNavState]);
 
   useEffect(() => {
     if (!toast) return;
@@ -204,15 +371,37 @@ export default function App() {
     : [];
 
   const openAddNew = () => {
-    setAddSheetMode('new');
-    setAddSheetMainId(undefined);
-    setAddSheetOpen(true);
+    pushNavState({
+      addSheetOpen: true,
+      addSheetMode: 'new',
+      addSheetMainId: undefined,
+      lightboxOpen: false,
+    });
   };
 
   const openAddColor = (mainDesignId?: string) => {
-    setAddSheetMode(safeMainDesigns.length > 0 ? 'existing' : 'new');
-    setAddSheetMainId(mainDesignId);
-    setAddSheetOpen(true);
+    pushNavState({
+      addSheetOpen: true,
+      addSheetMode: safeMainDesigns.length > 0 ? 'existing' : 'new',
+      addSheetMainId: mainDesignId,
+      lightboxOpen: false,
+    });
+  };
+
+  const openVariantSheet = (id: string) => {
+    pushNavState({
+      selectedVariantId: id,
+      selectedMainId: null,
+      lightboxOpen: false,
+    });
+  };
+
+  const openMainDesignSheet = (id: string) => {
+    pushNavState({
+      selectedMainId: id,
+      selectedVariantId: null,
+      lightboxOpen: false,
+    });
   };
 
   const handleToggleQuickLang = async () => {
@@ -228,8 +417,34 @@ export default function App() {
     { id: 'settings', label: t('navSettings', lang, true), icon: Settings },
   ];
 
-  const handleNavigate = (tab: NavTab) => {
-    setActiveTab(tab);
+  const handleNavigate = (
+    tab: NavTab,
+    extra?: Partial<Pick<AppHistoryState, 'designsViewMode' | 'designsColorFilter'>>,
+  ) => {
+    const hasOverlayOpen =
+      navStateRef.current.addSheetOpen ||
+      navStateRef.current.selectedMainId !== null ||
+      navStateRef.current.selectedVariantId !== null ||
+      navStateRef.current.lightboxOpen;
+    const targetMode = extra?.designsViewMode ?? navStateRef.current.designsViewMode;
+    const targetColor = extra?.designsColorFilter ?? navStateRef.current.designsColorFilter;
+    const isSameTab =
+      navStateRef.current.tab === tab &&
+      navStateRef.current.designsViewMode === targetMode &&
+      navStateRef.current.designsColorFilter === targetColor &&
+      !hasOverlayOpen;
+
+    if (!isSameTab) {
+      pushNavState({
+        tab,
+        designsViewMode: targetMode,
+        designsColorFilter: targetColor,
+        selectedMainId: null,
+        selectedVariantId: null,
+        lightboxOpen: false,
+        addSheetOpen: false,
+      });
+    }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -315,17 +530,19 @@ export default function App() {
                 lang={lang}
                 onAddNew={openAddNew}
                 onAddColorExisting={() => openAddColor()}
-                onOpenVariant={(id) => setSelectedVariantId(id)}
-                onOpenMainDesign={(id) => setSelectedMainId(id)}
+                onOpenVariant={openVariantSheet}
+                onOpenMainDesign={openMainDesignSheet}
                 onFilterByColor={(colorName) => {
-                  setDesignsColorFilter(colorName);
-                  setDesignsViewMode('numbers');
-                  handleNavigate('designs');
+                  handleNavigate('designs', {
+                    designsViewMode: 'numbers',
+                    designsColorFilter: colorName,
+                  });
                 }}
                 onViewAllDesigns={(mode) => {
-                  setDesignsViewMode(mode);
-                  setDesignsColorFilter('');
-                  handleNavigate('designs');
+                  handleNavigate('designs', {
+                    designsViewMode: mode,
+                    designsColorFilter: '',
+                  });
                 }}
               />
             ) : null}
@@ -338,10 +555,10 @@ export default function App() {
                 viewMode={designsViewMode}
                 selectedColor={designsColorFilter}
                 lang={lang}
-                onChangeViewMode={setDesignsViewMode}
-                onChangeColor={setDesignsColorFilter}
-                onOpenVariant={(id) => setSelectedVariantId(id)}
-                onOpenMainDesign={(id) => setSelectedMainId(id)}
+                onChangeViewMode={(mode) => replaceNavState({ designsViewMode: mode })}
+                onChangeColor={(color) => replaceNavState({ designsColorFilter: color })}
+                onOpenVariant={openVariantSheet}
+                onOpenMainDesign={openMainDesignSheet}
                 onAddNew={openAddNew}
               />
             ) : null}
@@ -352,8 +569,8 @@ export default function App() {
                 allVariants={allVariants}
                 availableColors={availableColors}
                 lang={lang}
-                onOpenVariant={(id) => setSelectedVariantId(id)}
-                onOpenMainDesign={(id) => setSelectedMainId(id)}
+                onOpenVariant={openVariantSheet}
+                onOpenMainDesign={openMainDesignSheet}
               />
             ) : null}
 
@@ -425,12 +642,19 @@ export default function App() {
         variant={activeVariant}
         siblingVariants={siblingVariants}
         lang={lang}
-        onClose={() => setSelectedVariantId(null)}
-        onSelectSibling={(id) => setSelectedVariantId(id)}
-        onOpenMainDesign={(mainId) => {
-          setSelectedVariantId(null);
-          setSelectedMainId(mainId);
+        lightboxOpen={lightboxOpen}
+        onLightboxOpenChange={(open) => {
+          if (open) {
+            if (!navStateRef.current.lightboxOpen) {
+              pushNavState({ lightboxOpen: true });
+            }
+          } else {
+            goBackOrFallback({ lightboxOpen: false });
+          }
         }}
+        onClose={() => goBackOrFallback({ selectedVariantId: null, lightboxOpen: false })}
+        onSelectSibling={(id) => replaceNavState({ selectedVariantId: id, lightboxOpen: false })}
+        onOpenMainDesign={openMainDesignSheet}
         onNotify={notify}
       />
 
@@ -438,11 +662,8 @@ export default function App() {
       <MainDesignDetailSheet
         group={activeGroup}
         lang={lang}
-        onClose={() => setSelectedMainId(null)}
-        onOpenVariant={(id) => {
-          setSelectedMainId(null);
-          setSelectedVariantId(id);
-        }}
+        onClose={() => goBackOrFallback({ selectedMainId: null })}
+        onOpenVariant={openVariantSheet}
         onAddColorToThis={(mainId) => openAddColor(mainId)}
         onNotify={notify}
       />
@@ -455,11 +676,11 @@ export default function App() {
         existingMainDesigns={safeMainDesigns}
         existingVariants={safeVariants}
         lang={lang}
-        onClose={() => setAddSheetOpen(false)}
+        onClose={() => goBackOrFallback({ addSheetOpen: false })}
         onSaved={(message) => {
-          setAddSheetOpen(false);
           setRefreshTick((n) => n + 1);
           notify(message);
+          goBackOrFallback({ addSheetOpen: false });
         }}
       />
     </div>

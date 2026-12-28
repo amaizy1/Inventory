@@ -34,6 +34,8 @@ interface VariantDetailSheetProps {
   onSelectSibling: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
   onNotify: (message: string) => void;
+  lightboxOpen?: boolean;
+  onLightboxOpenChange?: (open: boolean) => void;
 }
 
 export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
@@ -44,9 +46,19 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
   onSelectSibling,
   onOpenMainDesign,
   onNotify,
+  lightboxOpen: controlledLightboxOpen,
+  onLightboxOpenChange,
 }) => {
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [internalLightboxOpen, setInternalLightboxOpen] = useState(false);
+  const lightboxOpen = controlledLightboxOpen ?? internalLightboxOpen;
+  const setLightboxOpen = (open: boolean) => {
+    if (onLightboxOpenChange) {
+      onLightboxOpenChange(open);
+    } else {
+      setInternalLightboxOpen(open);
+    }
+  };
   const [editing, setEditing] = useState(false);
   const [editNo, setEditNo] = useState('');
   const [editColor, setEditColor] = useState('');
