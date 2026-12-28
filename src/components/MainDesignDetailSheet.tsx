@@ -1,0 +1,340 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import { deleteMainDesign, updateMainDesign } from '../db/catalogueDb';
+import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
+import { t } from '../utils/i18n';
+import { formatShortDate } from '../utils/imageUtils';
+import { BlobImage } from './BlobImage';
+import { ColorDot } from './ColorDot';
+import { ConfirmDialog } from './ConfirmDialog';
+
+interface MainDesignDetailSheetProps {
+  group: MainDesignWithDetails | null;
+  lang: LanguageMode;
+  onClose: () => void;
+  onOpenVariant: (variantId: string) => void;
+  onAddColorToThis: (mainDesignId: string) => void;
+  onNotify: (message: string) => void;
+}
+
+export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
+  group,
+  lang,
+  onClose,
+  onOpenVariant,
+  onAddColorToThis,
+  onNotify,
+}) => {
+  const [editing, setEditing] = useState(false);
+  const [code, setCode] = useState('');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    if (!group) return;
+    setEditing(false);
+    setCode(group.mainDesignCode);
+    setTitle(group.title);
+    setDescription(group.description);
+    setError(null);
+  }, [group?.id]);
+
+  useEffect(() => {
+    if (!group) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [Boolean(group)]);
+
+  if (!group) return null;
+
+  const handleSave = async () => {
+    setError(null);
+    try {
+      await updateMainDesign(group.id, {
+        mainDesignCode: code,
+        title,
+        description,
+      });
+      setEditing(false);
+      onNotify(`Updated ${code.trim()}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update main design.');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    const label = group.mainDesignCode;
+    await deleteMainDesign(group.id);
+    setConfirmDelete(false);
+    onNotify(`Deleted ${label} and all its colors.`);
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex flex-col bg-[#F8F8FA] overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Main Design ${group.mainDesignCode}`}
+    >
+      <header className="flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-[#E4E5EB] shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-[#14161A] hover:bg-[#F1F2F6] transition-colors"
+            aria-label="Back"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <span className="font-mono text-base font-bold text-[#14161A] tabular-nums truncate">
+            {group.mainDesignCode}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setCode(group.mainDesignCode);
+              setTitle(group.title);
+              setDescription(group.description);
+              setError(null);
+              setEditing((prev) => !prev);
+            }}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-[#14161A] hover:bg-[#F1F2F6]"
+            aria-label={t('edit', lang, true)}
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(true)}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-[#B91C1C] hover:bg-[#FEF2F2]"
+            aria-label={t('delete', lang, true)}
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto pb-safe">
+        <div className="mx-auto max-w-4xl px-0.5 py-2 space-y-2">
+          {/* Header / Edit Panel */}
+          {editing ? (
+            <div className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-[#555963] mb-1">
+                  {t('mainDesignIdLabel', lang)}
+                </label>
+                <input
+                  type="text"
+                  value={code}
+                  onChange={(e) => {
+                    setCode(e.target.value);
+                    setError(null);
+                  }}
+                  className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-bold text-[#14161A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#555963] mb-1">
+                  {t('mainDesignTitleLabel', lang)}
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 text-sm text-[#14161A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#555963] mb-1">
+                  {t('descriptionLabel', lang)}
+                </label>
+                <textarea
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="w-full rounded-xl border border-[#D4D7DF] px-3 py-2 text-sm text-[#14161A] resize-none"
+                />
+              </div>
+              {error ? (
+                <p className="flex items-center gap-1.5 text-xs font-medium text-[#B91C1C]">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{error}</span>
+                </p>
+              ) : null}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="flex-1 min-h-[44px] rounded-xl border border-[#D4D7DF] text-sm font-semibold text-[#14161A]"
+                >
+                  {t('cancel', lang, true)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSave()}
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1D2B4F] text-sm font-semibold text-white"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{t('saveChanges', lang, true)}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl bg-white border border-[#E4E5EB] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="min-w-0">
+                <h2 className="font-mono text-2xl font-bold tracking-tight text-[#14161A] tabular-nums">
+                  {group.mainDesignCode}
+                </h2>
+                {group.title ? (
+                  <p className="mt-1 text-base font-medium text-[#3A3E47]">{group.title}</p>
+                ) : null}
+                {group.description ? (
+                  <p className="mt-1.5 text-sm leading-relaxed text-[#555963]">
+                    {group.description}
+                  </p>
+                ) : null}
+                <p className="mt-2.5 text-xs text-[#7F8594] tabular-nums">
+                  {group.variants.length}{' '}
+                  {group.variants.length === 1
+                    ? t('colorCount', lang, true)
+                    : t('colorsCount', lang, true)}{' '}
+                  · {group.totalPhotos}{' '}
+                  {group.totalPhotos === 1
+                    ? t('photoLabel', lang, true)
+                    : t('photosLabel', lang, true)}{' '}
+                  · {t('dateAdded', lang, true)}: {formatShortDate(group.createdAt)}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onAddColorToThis(group.id)}
+                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm font-semibold text-white hover:bg-[#15203B] transition-colors shrink-0 whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{t('addColorExisting', lang, true)}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Colors & Design Numbers Grid */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold text-[#14161A]">
+              {t('allColorsUnder', lang)}
+            </h3>
+
+            {group.variants.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#C7CAD4] bg-white p-8 text-center">
+                <p className="text-sm text-[#555963]">No color numbers added yet under this design.</p>
+                <button
+                  type="button"
+                  onClick={() => onAddColorToThis(group.id)}
+                  className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm font-semibold text-white"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add First Color</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-0.5">
+                  {group.variants.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => onOpenVariant(v.id)}
+                      className="flex flex-col text-left rounded-md bg-white border border-[#E4E5EB] overflow-hidden hover:border-[#C7CAD4] active:scale-[0.985] transition-all"
+                    >
+                      <div className="aspect-[3/4] w-full bg-[#EFEFF3]">
+                        <BlobImage
+                          blob={v.coverPhoto?.blob}
+                          alt={`${group.mainDesignCode} ${v.designNumber} ${v.colorName}`}
+                          colorHex={v.colorHex}
+                          label={v.colorName}
+                          className="h-full w-full"
+                        />
+                      </div>
+                      <div className="p-3">
+                        <div className="font-mono text-[15px] font-bold text-[#14161A] tabular-nums">
+                          {v.designNumber}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5">
+                          <ColorDot hex={v.colorHex} size="sm" />
+                          <span className="text-xs font-medium text-[#555963] truncate">
+                            {v.colorName}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Compact Number/Color Summary Table */}
+                <div className="rounded-2xl bg-white border border-[#E4E5EB] overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-[#EFEFF4] text-left text-xs font-semibold text-[#7F8594]">
+                        <th className="px-4 py-2.5">{t('designNumberLabel', lang, true)}</th>
+                        <th className="px-4 py-2.5">{t('colorNameLabel', lang, true)}</th>
+                        <th className="px-4 py-2.5 text-right">{t('totalPhotos', lang, true)}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F2F3F7]">
+                      {group.variants.map((v) => (
+                        <tr
+                          key={v.id}
+                          onClick={() => onOpenVariant(v.id)}
+                          className="cursor-pointer hover:bg-[#FAFBFD]"
+                        >
+                          <td className="px-4 py-3 font-mono font-bold text-[#14161A] tabular-nums">
+                            {v.designNumber}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2 text-[#3A3E47] font-medium">
+                              <ColorDot hex={v.colorHex} size="sm" />
+                              <span>{v.colorName}</span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right text-[#555963] tabular-nums">
+                            {v.photos.length}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title={`Delete ${group.mainDesignCode}?`}
+        message={`This will permanently delete ${group.mainDesignCode}, all ${group.variants.length} design numbers, and all ${group.totalPhotos} photos saved under it.`}
+        confirmLabel={t('delete', lang, true)}
+        cancelLabel={t('cancel', lang, true)}
+        destructive
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setConfirmDelete(false)}
+      />
+    </div>
+  );
+};

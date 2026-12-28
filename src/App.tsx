@@ -1,0 +1,427 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  Grid3X3,
+  Home,
+  Plus,
+  Search,
+  Settings,
+  WifiOff,
+} from 'lucide-react';
+import {
+  db,
+  ensureInitialSeed,
+  getLanguagePreference,
+  setLanguagePreference,
+} from './db/catalogueDb';
+import { useOnlineStatus } from './hooks/usePWAInstall';
+import type {
+  DesignPhoto,
+  DesignsViewMode,
+  LanguageMode,
+  MainDesignWithDetails,
+  NavTab,
+  VariantWithDetails,
+} from './types/catalogue';
+import { t } from './utils/i18n';
+import { AddDesignSheet } from './components/AddDesignSheet';
+import { MainDesignDetailSheet } from './components/MainDesignDetailSheet';
+import { VariantDetailSheet } from './components/VariantDetailSheet';
+import { DesignsView } from './views/DesignsView';
+import { HomeView } from './views/HomeView';
+import { SearchView } from './views/SearchView';
+import { SettingsView } from './views/SettingsView';
+
+export default function App() {
+  const isOnline = useOnlineStatus();
+  const [ready, setReady] = useState(false);
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [lang, setLang] = useState<LanguageMode>('en');
+  const [designsViewMode, setDesignsViewMode] = useState<DesignsViewMode>('numbers');
+  const [designsColorFilter, setDesignsColorFilter] = useState('');
+
+  // Sheets & modals
+  const [addSheetOpen, setAddSheetOpen] = useState(false);
+  const [addSheetMode, setAddSheetMode] = useState<'new' | 'existing'>('new');
+  const [addSheetMainId, setAddSheetMainId] = useState<string | undefined>(undefined);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const [selectedMainId, setSelectedMainId] = useState<string | null>(null);
+
+  // Toast feedback
+  const [toast, setToast] = useState<string | null>(null);
+
+  const notify = (message: string) => {
+    setToast(message);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await ensureInitialSeed();
+        const savedLang = await getLanguagePreference();
+        if (!cancelled) {
+          setLang(savedLang);
+        }
+      } catch (err) {
+        console.error('Catalogue init error:', err);
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Reactive live IndexedDB queries
+  const mainDesigns = useLiveQuery(() => db.mainDesigns.toArray(), [], []);
+  const variants = useLiveQuery(() => db.variants.toArray(), [], []);
+  const photos = useLiveQuery(() => db.photos.toArray(), [], []);
+
+  const { mainGroups, allVariants, availableColors, totalPhotoBytes, variantById, groupById } =
+    useMemo(() => {
+      const photosByVariant = new Map<string, DesignPhoto[]>();
+      let bytes = 0;
+
+      for (const p of photos) {
+        bytes += p.sizeBytes || p.blob?.size || 0;
+        const bucket = photosByVariant.get(p.variantId);
+        if (bucket) bucket.push(p);
+        else photosByVariant.set(p.variantId, [p]);
+      }
+
+      for (const bucket of photosByVariant.values()) {
+        bucket.sort((a, b) => a.sortOrder - b.sortOrder);
+      }
+
+      const mainMap = new Map(mainDesigns.map((m) => [m.id, m]));
+      const variantDetailsList: VariantWithDetails[] = [];
+      const variantsByMain = new Map<string, VariantWithDetails[]>();
+      const colorStats = new Map<string, { name: string; hex: string; count: number }>();
+
+      for (const v of variants) {
+        const parent = mainMap.get(v.mainDesignId);
+        if (!parent) continue;
+        const vPhotos = photosByVariant.get(v.id) ?? [];
+        const detail: VariantWithDetails = {
+          ...v,
+          mainDesign: parent,
+          photos: vPhotos,
+          coverPhoto: vPhotos[0] ?? null,
+        };
+        variantDetailsList.push(detail);
+
+        const gBucket = variantsByMain.get(parent.id);
+        if (gBucket) gBucket.push(detail);
+        else variantsByMain.set(parent.id, [detail]);
+
+        const cKey = v.colorName.trim().toLowerCase() || 'unspecified';
+        const existingColor = colorStats.get(cKey);
+        if (existingColor) {
+          existingColor.count += 1;
+        } else {
+          colorStats.set(cKey, {
+            name: v.colorName.trim() || 'Unspecified',
+            hex: v.colorHex || '#64748B',
+            count: 1,
+          });
+        }
+      }
+
+      // Default sort variants newest first
+      variantDetailsList.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      const groups: MainDesignWithDetails[] = mainDesigns
+        .map((m) => {
+          const vList = (variantsByMain.get(m.id) ?? []).sort((a, b) =>
+            a.designNumber.localeCompare(b.designNumber, undefined, { numeric: true }),
+          );
+          const photoCount = vList.reduce((sum, item) => sum + item.photos.length, 0);
+          return {
+            ...m,
+            variants: vList,
+            totalPhotos: photoCount,
+          };
+        })
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+      const sortedColors = Array.from(colorStats.values()).sort((a, b) => b.count - a.count);
+
+      return {
+        mainGroups: groups,
+        allVariants: variantDetailsList,
+        availableColors: sortedColors,
+        totalPhotoBytes: bytes,
+        variantById: new Map(variantDetailsList.map((v) => [v.id, v])),
+        groupById: new Map(groups.map((g) => [g.id, g])),
+      };
+    }, [mainDesigns, variants, photos]);
+
+  const activeVariant = selectedVariantId ? (variantById.get(selectedVariantId) ?? null) : null;
+  const activeGroup = selectedMainId ? (groupById.get(selectedMainId) ?? null) : null;
+  const siblingVariants = activeVariant
+    ? (groupById.get(activeVariant.mainDesign.id)?.variants ?? [activeVariant])
+    : [];
+
+  const openAddNew = () => {
+    setAddSheetMode('new');
+    setAddSheetMainId(undefined);
+    setAddSheetOpen(true);
+  };
+
+  const openAddColor = (mainDesignId?: string) => {
+    setAddSheetMode(mainDesigns.length > 0 ? 'existing' : 'new');
+    setAddSheetMainId(mainDesignId);
+    setAddSheetOpen(true);
+  };
+
+  const handleToggleQuickLang = async () => {
+    const next: LanguageMode = lang === 'en' ? 'hi' : lang === 'hi' ? 'both' : 'en';
+    setLang(next);
+    await setLanguagePreference(next);
+  };
+
+  const navItems: { id: NavTab; label: string; icon: typeof Home }[] = [
+    { id: 'home', label: t('navHome', lang, true), icon: Home },
+    { id: 'designs', label: t('navDesigns', lang, true), icon: Grid3X3 },
+    { id: 'search', label: t('navSearch', lang, true), icon: Search },
+    { id: 'settings', label: t('navSettings', lang, true), icon: Settings },
+  ];
+
+  const handleNavigate = (tab: NavTab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  return (
+    <div className="min-h-dvh flex flex-col bg-[#F8F8FA] text-[#14161A]">
+      {/* Top Bar (Desktop: strict 3-zone contract; Mobile: clean compact header) */}
+      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-[#E4E5EB]">
+        <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-8 px-4 sm:px-6">
+          {/* Zone 1: Brand Title */}
+          <button
+            type="button"
+            onClick={() => handleNavigate('home')}
+            className="text-base sm:text-lg font-bold tracking-tight text-[#14161A] whitespace-nowrap shrink-0"
+          >
+            {t('shortBrand', lang, true)}
+          </button>
+
+          {/* Zone 2: Desktop Single-Line Navigation Links */}
+          <nav className="hidden md:flex items-center gap-7" aria-label="Primary navigation">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavigate(item.id)}
+                  className={`py-1 text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                    active
+                      ? 'border-[#1D2B4F] text-[#14161A] font-semibold'
+                      : 'border-transparent text-[#555963] hover:text-[#14161A]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Single Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={openAddNew}
+              className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1D2B4F] px-4 text-xs font-semibold text-white hover:bg-[#15203B] whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t('addNewDesign', lang, true)}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggleQuickLang()}
+              className="md:hidden inline-flex min-h-[36px] items-center rounded-lg border border-[#E4E5EB] bg-[#F8F8FA] px-2.5 text-xs font-semibold text-[#14161A] whitespace-nowrap shrink-0"
+              aria-label="Switch language"
+            >
+              {lang === 'en' ? 'EN' : lang === 'hi' ? 'हिं' : 'EN/हिं'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="flex-1 mx-auto w-full max-w-7xl px-0.5 pt-2 sm:pt-3 pb-20 md:pb-10">
+        {!ready ? (
+          <div className="flex flex-col items-center justify-center py-24 text-center">
+            <div className="h-7 w-7 rounded-full border-2 border-[#D4D7DF] border-t-[#1D2B4F] animate-spin" />
+            <p className="mt-3 text-sm font-medium text-[#555963]">Loading offline catalogue...</p>
+          </div>
+        ) : (
+          <>
+            {activeTab === 'home' ? (
+              <HomeView
+                mainGroups={mainGroups}
+                allVariants={allVariants}
+                totalPhotoCount={photos.length}
+                totalPhotoBytes={totalPhotoBytes}
+                availableColors={availableColors}
+                lang={lang}
+                onAddNew={openAddNew}
+                onAddColorExisting={() => openAddColor()}
+                onOpenVariant={(id) => setSelectedVariantId(id)}
+                onOpenMainDesign={(id) => setSelectedMainId(id)}
+                onFilterByColor={(colorName) => {
+                  setDesignsColorFilter(colorName);
+                  setDesignsViewMode('numbers');
+                  handleNavigate('designs');
+                }}
+                onViewAllDesigns={(mode) => {
+                  setDesignsViewMode(mode);
+                  setDesignsColorFilter('');
+                  handleNavigate('designs');
+                }}
+              />
+            ) : null}
+
+            {activeTab === 'designs' ? (
+              <DesignsView
+                mainGroups={mainGroups}
+                allVariants={allVariants}
+                availableColors={availableColors}
+                viewMode={designsViewMode}
+                selectedColor={designsColorFilter}
+                lang={lang}
+                onChangeViewMode={setDesignsViewMode}
+                onChangeColor={setDesignsColorFilter}
+                onOpenVariant={(id) => setSelectedVariantId(id)}
+                onOpenMainDesign={(id) => setSelectedMainId(id)}
+                onAddNew={openAddNew}
+              />
+            ) : null}
+
+            {activeTab === 'search' ? (
+              <SearchView
+                mainGroups={mainGroups}
+                allVariants={allVariants}
+                availableColors={availableColors}
+                lang={lang}
+                onOpenVariant={(id) => setSelectedVariantId(id)}
+                onOpenMainDesign={(id) => setSelectedMainId(id)}
+              />
+            ) : null}
+
+            {activeTab === 'settings' ? (
+              <SettingsView
+                mainDesignCount={mainDesigns.length}
+                variantCount={variants.length}
+                photoCount={photos.length}
+                photoBytes={totalPhotoBytes}
+                lang={lang}
+                onChangeLang={setLang}
+                onNotify={notify}
+              />
+            ) : null}
+          </>
+        )}
+      </main>
+
+      {/* Mobile Fixed Bottom Navigation (Home, Designs, Search, Settings) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E5EB] pb-safe"
+      >
+        <div className="grid grid-cols-4 h-16 items-center">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                className={`flex flex-col items-center justify-center min-h-[48px] transition-colors ${
+                  active ? 'text-[#1D2B4F]' : 'text-[#7F8594]'
+                }`}
+                aria-current={active ? 'page' : undefined}
+              >
+                <Icon className={`h-5 w-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.8]'}`} />
+                <span className={`mt-1 text-[11px] leading-none whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Offline Banner (only shown when actually disconnected) */}
+      {!isOnline ? (
+        <div className="fixed bottom-20 md:bottom-5 left-4 z-40 flex items-center gap-2 rounded-xl bg-[#92400E] px-3.5 py-2 text-xs font-medium text-white shadow-lg">
+          <WifiOff className="h-3.5 w-3.5 shrink-0" />
+          <span>{t('offlineBanner', lang, true)}</span>
+        </div>
+      ) : null}
+
+      {/* Feedback Toast */}
+      {toast ? (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] rounded-xl bg-[#14161A] px-4 py-2.5 text-xs sm:text-sm font-medium text-white shadow-lg text-center"
+        >
+          {toast}
+        </div>
+      ) : null}
+
+      {/* Full-Height Variant Detail View */}
+      <VariantDetailSheet
+        variant={activeVariant}
+        siblingVariants={siblingVariants}
+        lang={lang}
+        onClose={() => setSelectedVariantId(null)}
+        onSelectSibling={(id) => setSelectedVariantId(id)}
+        onOpenMainDesign={(mainId) => {
+          setSelectedVariantId(null);
+          setSelectedMainId(mainId);
+        }}
+        onNotify={notify}
+      />
+
+      {/* Full-Height Main Design Detail View */}
+      <MainDesignDetailSheet
+        group={activeGroup}
+        lang={lang}
+        onClose={() => setSelectedMainId(null)}
+        onOpenVariant={(id) => {
+          setSelectedMainId(null);
+          setSelectedVariantId(id);
+        }}
+        onAddColorToThis={(mainId) => openAddColor(mainId)}
+        onNotify={notify}
+      />
+
+      {/* Add Design / Add Color Sheet */}
+      <AddDesignSheet
+        open={addSheetOpen}
+        initialMode={addSheetMode}
+        initialMainDesignId={addSheetMainId}
+        existingMainDesigns={mainDesigns}
+        existingVariants={variants}
+        lang={lang}
+        onClose={() => setAddSheetOpen(false)}
+        onSaved={(message) => {
+          setAddSheetOpen(false);
+          notify(message);
+        }}
+      />
+    </div>
+  );
+}
