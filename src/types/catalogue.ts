@@ -4,13 +4,21 @@ export type NavTab = 'home' | 'designs' | 'search' | 'settings';
 
 export type DesignsViewMode = 'numbers' | 'grouped';
 
-export type SortOption = 'newest' | 'oldest' | 'designNoAsc' | 'designNoDesc' | 'mainIdAsc';
+export type SortOption =
+  | 'newest'
+  | 'oldest'
+  | 'designNoAsc'
+  | 'designNoDesc'
+  | 'mainIdAsc'
+  | 'priceAsc'
+  | 'priceDesc';
 
 export interface MainDesign {
   id: string;
   mainDesignCode: string;
   title: string;
   description: string;
+  price?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -21,6 +29,7 @@ export interface DesignVariant {
   designNumber: string;
   colorName: string;
   colorHex: string;
+  price?: number;
   notes: string;
   createdAt: string;
   updatedAt: string;

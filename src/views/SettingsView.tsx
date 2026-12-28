@@ -6,6 +6,7 @@ import {
   Download,
   FileJson,
   HardDrive,
+  Share2,
   ShieldCheck,
   Trash2,
   Upload,
@@ -17,6 +18,7 @@ import {
 } from '../db/catalogueDb';
 import type { LanguageMode } from '../types/catalogue';
 import {
+  canShareBackupFiles,
   exportJsonBackup,
   exportZipBackup,
   parseBackupFile,
@@ -37,6 +39,7 @@ interface SettingsViewProps {
   lang: LanguageMode;
   onChangeLang: (lang: LanguageMode) => void;
   onNotify: (message: string) => void;
+  onDataChanged?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -47,11 +50,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   lang,
   onChangeLang,
   onNotify,
+  onDataChanged,
 }) => {
   const { isInstalled } = usePWAInstall();
   const [quotaBytes, setQuotaBytes] = useState<number | null>(null);
   const [usageBytes, setUsageBytes] = useState<number | null>(null);
   const [isPersisted, setIsPersisted] = useState<boolean | null>(null);
+  const [shareSupported, setShareSupported] = useState(false);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [pendingRestore, setPendingRestore] = useState<ParsedBackup | null>(null);
@@ -82,6 +87,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           // Ignore
         }
       }
+
+      setShareSupported(await canShareBackupFiles());
     };
     void loadMeta();
   }, [photoCount, photoBytes]);
@@ -102,12 +109,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     await setLanguagePreference(mode);
   };
 
-  const handleExportZip = async () => {
+  const handleExportZip = async (preferShare = false) => {
     setBusyMessage('Preparing ZIP backup...');
     try {
-      const res = await exportZipBackup((label) => setBusyMessage(label));
+      const res = await exportZipBackup((label) => setBusyMessage(label), preferShare);
       setLastBackup(new Date().toISOString());
-      onNotify(`Exported ${res.totalDesigns} designs & ${res.totalPhotos} photos.`);
+      onNotify(
+        `${res.method === 'shared' ? 'Shared' : 'Saved'} ZIP: ${res.totalDesigns} designs & ${res.totalPhotos} photos.`,
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'ZIP backup failed.');
     } finally {
@@ -118,9 +127,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleExportJson = async () => {
     setBusyMessage('Preparing JSON backup...');
     try {
-      const res = await exportJsonBackup((label) => setBusyMessage(label));
+      const res = await exportJsonBackup((label) => setBusyMessage(label), false);
       setLastBackup(new Date().toISOString());
-      onNotify(`Exported single JSON file (${res.totalPhotos} photos).`);
+      onNotify(`Saved JSON backup (${res.totalDesigns} designs, ${res.totalPhotos} photos).`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'JSON backup failed.');
     } finally {
@@ -151,6 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const summary = await restoreFromParsedBackup(target, mode, (label) =>
         setBusyMessage(label),
       );
+      onDataChanged?.();
       onNotify(
         `Restored ${summary.variantsAdded} design nos. & ${summary.photosAdded} photos${
           summary.variantsSkipped > 0 ? ` (${summary.variantsSkipped} duplicates skipped)` : ''
@@ -166,6 +176,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleClearAll = async () => {
     await clearAllCatalogueData();
     setConfirmClear(false);
+    onDataChanged?.();
     onNotify('All catalogue data cleared from this device.');
   };
 
@@ -281,12 +292,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             disabled={Boolean(busyMessage) || (mainDesignCount === 0 && variantCount === 0)}
-            onClick={() => void handleExportZip()}
+            onClick={() => void handleExportZip(false)}
             className="w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-4 text-sm font-semibold text-white hover:bg-[#15203B] disabled:opacity-50 transition-colors"
           >
             <Archive className="h-4 w-4" />
             <span>{t('exportZip', lang, true)}</span>
           </button>
+
+          {shareSupported ? (
+            <button
+              type="button"
+              disabled={Boolean(busyMessage) || (mainDesignCount === 0 && variantCount === 0)}
+              onClick={() => void handleExportZip(true)}
+              className="w-full min-h-[46px] flex items-center justify-center gap-2 rounded-xl border border-[#D4D7DF] bg-[#F8F8FA] px-4 text-sm font-semibold text-[#14161A] hover:bg-[#F1F2F6] disabled:opacity-50 transition-colors"
+            >
+              <Share2 className="h-4 w-4 text-[#1D2B4F]" />
+              <span>Share Backup (WhatsApp / Drive)</span>
+            </button>
+          ) : null}
 
           <button
             type="button"
@@ -308,10 +331,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span>{t('importBackup', lang, true)}</span>
           </button>
 
+          {/* Broad accept filter so Android File Manager / WhatsApp never greys out backup files */}
           <input
             ref={fileInputRef}
             type="file"
-            accept=".zip,.json,application/zip,application/json"
+            accept=".zip,.json,application/zip,application/x-zip-compressed,application/json,application/octet-stream,*/*"
             className="hidden"
             onChange={(e) => {
               void handlePickRestoreFile(e.target.files?.[0]);

@@ -3,6 +3,7 @@ import { AlertCircle, Camera, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import {
   addVariantsToMainDesign,
   createMainDesignWithVariants,
+  type ReadyPhotoInput,
 } from '../db/catalogueDb';
 import type {
   DesignVariant,
@@ -11,13 +12,21 @@ import type {
 } from '../types/catalogue';
 import { COLOR_PRESETS, guessColorHex } from '../utils/colors';
 import { t } from '../utils/i18n';
-import { createId } from '../utils/imageUtils';
+import {
+  compressImageFile,
+  createId,
+  parsePriceInput,
+  type CompressedImageResult,
+} from '../utils/imageUtils';
 import { ColorDot } from './ColorDot';
 
 interface DraftFile {
   id: string;
   file: File;
   previewUrl: string;
+  // Pre-compress immediately in the background when picked so Save is nearly instant!
+  compressionPromise: Promise<CompressedImageResult>;
+  ready: boolean;
 }
 
 interface VariantDraftRow {
@@ -25,6 +34,7 @@ interface VariantDraftRow {
   designNumber: string;
   colorName: string;
   colorHex: string;
+  priceInput: string;
   notes: string;
   files: DraftFile[];
 }
@@ -46,6 +56,7 @@ function createEmptyRow(defaultHex = '#B91C1C'): VariantDraftRow {
     designNumber: '',
     colorName: '',
     colorHex: defaultHex,
+    priceInput: '',
     notes: '',
     files: [],
   };
@@ -74,6 +85,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
 }) => {
   const [mode, setMode] = useState<'new' | 'existing'>(initialMode);
   const [mainDesignCode, setMainDesignCode] = useState('');
+  const [mainPriceInput, setMainPriceInput] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [selectedMainId, setSelectedMainId] = useState('');
@@ -84,25 +96,28 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
   const galleryInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const cameraInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const draftUrlsRef = useRef<string[]>([]);
-
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
+      for (const u of draftUrlsRef.current) {
+        URL.revokeObjectURL(u);
+      }
+      draftUrlsRef.current = [];
       return;
     }
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    // Initialize form ONLY when opening fresh, never wipe typed fields mid-entry
     if (!wasOpenRef.current) {
       wasOpenRef.current = true;
       const effectiveMode =
         initialMode === 'existing' && existingMainDesigns.length > 0 ? 'existing' : 'new';
       setMode(effectiveMode);
       setMainDesignCode(suggestNextMainCode(existingMainDesigns));
+      setMainPriceInput('');
       setTitle('');
       setDescription('');
       setSelectedMainId(
@@ -184,17 +199,45 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
   const handleAddFiles = (rowId: string, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const newDrafts: DraftFile[] = [];
+
     for (let i = 0; i < fileList.length; i++) {
       const file = fileList[i];
-      if (!file.type.startsWith('image/')) continue;
+      if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif|heic)$/i.test(file.name)) {
+        continue;
+      }
       const previewUrl = URL.createObjectURL(file);
       draftUrlsRef.current.push(previewUrl);
+      const draftId = createId();
+
+      // Kick off fast background compression right now!
+      const compressionPromise = compressImageFile(file);
+      compressionPromise.then(
+        () => {
+          setRows((prev) =>
+            prev.map((r) =>
+              r.id === rowId
+                ? {
+                    ...r,
+                    files: r.files.map((df) => (df.id === draftId ? { ...df, ready: true } : df)),
+                  }
+                : r,
+            ),
+          );
+        },
+        () => {
+          // Handled cleanly at submit time
+        },
+      );
+
       newDrafts.push({
-        id: createId(),
+        id: draftId,
         file,
         previewUrl,
+        compressionPromise,
+        ready: false,
       });
     }
+
     setRows((prev) =>
       prev.map((r) => (r.id === rowId ? { ...r, files: [...r.files, ...newDrafts] } : r)),
     );
@@ -216,7 +259,6 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
     const lastNumber = rows[rows.length - 1]?.designNumber.trim();
     const numericMatch = lastNumber && /^\d+$/.test(lastNumber) ? parseInt(lastNumber, 10) : null;
     const nextSuggested = numericMatch !== null ? String(numericMatch + 1) : '';
-    // Only auto-suggest if not already used
     const safeSuggested =
       nextSuggested &&
       !existingVariants.some((v) => v.designNumber.trim().toLowerCase() === nextSuggested.toLowerCase()) &&
@@ -231,6 +273,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
         designNumber: safeSuggested,
         colorName: '',
         colorHex: nextColor.hex,
+        priceInput: '',
         notes: '',
         files: [],
       },
@@ -249,6 +292,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setError(null);
 
     if (mode === 'new') {
@@ -268,11 +312,11 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       if (!row.designNumber.trim()) {
-        setError(`Row ${i + 1}: Please enter a unique Design Number.`);
+        setError(`Color #${i + 1}: Please enter a unique Design Number.`);
         return;
       }
       if (!row.colorName.trim()) {
-        setError(`Row ${i + 1}: Please enter a Color name (e.g. Red, Blue).`);
+        setError(`Color #${i + 1}: Please enter a Color name (e.g. Red, Blue).`);
         return;
       }
       if (rowDuplicateErrors[row.id]) {
@@ -283,39 +327,75 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
 
     setSaving(true);
     try {
-      const payloadVariants = rows.map((r) => ({
-        designNumber: r.designNumber.trim(),
-        colorName: r.colorName.trim(),
-        colorHex: r.colorHex,
-        notes: r.notes.trim(),
-        files: r.files.map((f) => f.file),
-      }));
+      // Wait for all already-running background compressions in parallel (usually instant!)
+      const saveTask = async () => {
+        const defaultMainPrice = parsePriceInput(mainPriceInput);
 
-      if (mode === 'new') {
-        const createdMainId = await createMainDesignWithVariants({
-          mainDesignCode: mainDesignCode.trim(),
-          title: title.trim(),
-          description: description.trim(),
-          variants: payloadVariants,
-        });
-        onSaved(
-          `Saved ${mainDesignCode.trim()} with ${payloadVariants.length} ${
-            payloadVariants.length === 1 ? 'color' : 'colors'
-          }.`,
-          createdMainId,
+        const payloadVariants = await Promise.all(
+          rows.map(async (r) => {
+            const readyPhotos: ReadyPhotoInput[] = await Promise.all(
+              r.files.map(async (df, idx) => ({
+                fileName: df.file.name || `${r.designNumber.trim()}_${idx + 1}.jpg`,
+                compressed: await df.compressionPromise,
+              })),
+            );
+            return {
+              designNumber: r.designNumber.trim(),
+              colorName: r.colorName.trim(),
+              colorHex: r.colorHex,
+              price: parsePriceInput(r.priceInput) ?? defaultMainPrice,
+              notes: r.notes.trim(),
+              files: r.files.map((f) => f.file),
+              readyPhotos,
+            };
+          }),
         );
-      } else {
-        await addVariantsToMainDesign(selectedMainId, payloadVariants);
-        const parent = existingMainById.get(selectedMainId);
-        onSaved(
-          `Added ${payloadVariants.length} ${
-            payloadVariants.length === 1 ? 'color' : 'colors'
-          } to ${parent?.mainDesignCode ?? 'design'}.`,
-          selectedMainId,
+
+        if (mode === 'new') {
+          const createdMainId = await createMainDesignWithVariants({
+            mainDesignCode: mainDesignCode.trim(),
+            title: title.trim(),
+            description: description.trim(),
+            price: defaultMainPrice,
+            variants: payloadVariants,
+          });
+          onSaved(
+            `Saved ${mainDesignCode.trim()} with ${payloadVariants.length} ${
+              payloadVariants.length === 1 ? 'color' : 'colors'
+            }.`,
+            createdMainId,
+          );
+        } else {
+          await addVariantsToMainDesign(selectedMainId, payloadVariants);
+          const parent = existingMainById.get(selectedMainId);
+          onSaved(
+            `Added ${payloadVariants.length} ${
+              payloadVariants.length === 1 ? 'color' : 'colors'
+            } to ${parent?.mainDesignCode ?? 'design'}.`,
+            selectedMainId,
+          );
+        }
+      };
+
+      // Safety guard so Saving... can NEVER hang indefinitely on Android
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          reject(new Error('Saving took too long. Please try again with smaller or fewer photos.'));
+        }, 12000);
+        saveTask().then(
+          () => {
+            window.clearTimeout(timer);
+            resolve();
+          },
+          (err) => {
+            window.clearTimeout(timer);
+            reject(err);
+          },
         );
-      }
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save design.');
+    } finally {
       setSaving(false);
     }
   };
@@ -329,16 +409,14 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
     >
       <div className="flex w-full max-w-2xl max-h-[94dvh] flex-col rounded-t-3xl sm:rounded-2xl bg-[#F8F8FA] shadow-2xl overflow-hidden">
         {/* Sheet Header */}
-        <div className="flex items-center justify-between px-5 py-4 bg-white border-b border-[#E4E5EB] shrink-0">
-          <div>
-            <h2 className="text-lg font-bold text-[#14161A]">
-              {mode === 'new' ? t('modeNewMain', lang) : t('modeAddToExisting', lang)}
-            </h2>
-          </div>
+        <div className="flex items-center justify-between px-5 py-3.5 bg-white border-b border-[#E4E5EB] shrink-0">
+          <h2 className="text-lg font-bold text-[#14161A]">
+            {mode === 'new' ? t('modeNewMain', lang) : t('modeAddToExisting', lang)}
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-[#555963] hover:bg-[#F1F2F6] transition-colors"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-[#555963] hover:bg-[#F1F2F6] transition-colors"
             aria-label={t('close', lang, true)}
           >
             <X className="h-5 w-5" />
@@ -346,7 +424,11 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
         </div>
 
         {/* Form Body */}
-        <form id="add-design-form" onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-5">
+        <form
+          id="add-design-form"
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex-1 overflow-y-auto px-3 sm:px-5 py-3.5 space-y-4"
+        >
           {/* Mode Switcher */}
           {existingMainDesigns.length > 0 ? (
             <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#ECEEF3] p-1">
@@ -356,7 +438,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                   setMode('new');
                   setError(null);
                 }}
-                className={`min-h-[42px] rounded-lg px-3 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
+                className={`min-h-[40px] rounded-lg px-3 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
                   mode === 'new'
                     ? 'bg-white text-[#14161A] shadow-xs'
                     : 'text-[#555963] hover:text-[#14161A]'
@@ -373,7 +455,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                   }
                   setError(null);
                 }}
-                className={`min-h-[42px] rounded-lg px-3 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
+                className={`min-h-[40px] rounded-lg px-3 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
                   mode === 'existing'
                     ? 'bg-white text-[#14161A] shadow-xs'
                     : 'text-[#555963] hover:text-[#14161A]'
@@ -385,35 +467,53 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
           ) : null}
 
           {/* Parent Main Design Section */}
-          <div className="rounded-2xl bg-white border border-[#E4E5EB] p-4 space-y-3.5">
+          <div className="rounded-2xl bg-white border border-[#E4E5EB] p-3.5 space-y-3">
             {mode === 'new' ? (
               <>
-                <div>
-                  <label className="block text-xs font-semibold text-[#555963] mb-1.5">
-                    {t('mainDesignIdLabel', lang)} <span className="text-[#B91C1C]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={mainDesignCode}
-                    onChange={(e) => {
-                      setMainDesignCode(e.target.value);
-                      setError(null);
-                    }}
-                    placeholder="MD-001"
-                    className={`w-full min-h-[46px] rounded-xl border px-3.5 font-mono text-base font-semibold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#9AA0AE] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20 ${
-                      duplicateMainError ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
-                    }`}
-                  />
-                  {duplicateMainError ? (
-                    <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#B91C1C]">
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                      <span>{duplicateMainError}</span>
-                    </p>
-                  ) : null}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#555963] mb-1">
+                      {t('mainDesignIdLabel', lang)} <span className="text-[#B91C1C]">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={mainDesignCode}
+                      onChange={(e) => {
+                        setMainDesignCode(e.target.value);
+                        setError(null);
+                      }}
+                      placeholder="MD-001"
+                      className={`w-full min-h-[44px] rounded-xl border px-3 font-mono text-base font-semibold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#9AA0AE] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20 ${
+                        duplicateMainError
+                          ? 'border-[#B91C1C] bg-[#FEF2F2]'
+                          : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                      }`}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#555963] mb-1">
+                      {t('priceLabel', lang)}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={mainPriceInput}
+                      onChange={(e) => setMainPriceInput(e.target.value.replace(/[^0-9.]/g, ''))}
+                      placeholder="e.g. 450"
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-semibold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
+                    />
+                  </div>
                 </div>
+                {duplicateMainError ? (
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-[#B91C1C]">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{duplicateMainError}</span>
+                  </p>
+                ) : null}
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#555963] mb-1.5">
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
                     {t('mainDesignTitleLabel', lang)}
                   </label>
                   <input
@@ -421,12 +521,12 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="e.g. Cotton-Silk Embroidered Kurta"
-                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3.5 text-sm text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
+                    className="w-full min-h-[42px] rounded-xl border border-[#D4D7DF] px-3 text-sm text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#555963] mb-1.5">
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
                     {t('descriptionLabel', lang)}
                   </label>
                   <textarea
@@ -434,23 +534,24 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="Fabric details, neck style, work notes..."
-                    className="w-full rounded-xl border border-[#D4D7DF] px-3.5 py-2.5 text-sm text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20 resize-none"
+                    className="w-full rounded-xl border border-[#D4D7DF] px-3 py-2 text-sm text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20 resize-none"
                   />
                 </div>
               </>
             ) : (
               <div>
-                <label className="block text-xs font-semibold text-[#555963] mb-1.5">
+                <label className="block text-xs font-semibold text-[#555963] mb-1">
                   {t('selectMainDesign', lang)} <span className="text-[#B91C1C]">*</span>
                 </label>
                 <select
                   value={selectedMainId}
                   onChange={(e) => setSelectedMainId(e.target.value)}
-                  className="w-full min-h-[46px] rounded-xl border border-[#D4D7DF] bg-white px-3.5 text-sm font-semibold text-[#14161A] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
+                  className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] bg-white px-3 text-sm font-semibold text-[#14161A] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
                 >
                   {existingMainDesigns.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.mainDesignCode}
+                      {m.price ? ` (₹${m.price})` : ''}
                       {m.title ? ` — ${m.title}` : ''}
                     </option>
                   ))}
@@ -473,7 +574,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
               return (
                 <div
                   key={row.id}
-                  className="rounded-2xl bg-white border border-[#E4E5EB] p-4 space-y-3.5"
+                  className="rounded-2xl bg-white border border-[#E4E5EB] p-3.5 space-y-3"
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-xs font-semibold text-[#555963]">
@@ -484,7 +585,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRemoveRow(row.id)}
-                        className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors"
+                        className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>Remove</span>
@@ -492,7 +593,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                     ) : null}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-xs font-semibold text-[#555963] mb-1">
                         {t('designNumberLabel', lang)} <span className="text-[#B91C1C]">*</span>
@@ -503,43 +604,62 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                         onChange={(e) => updateRow(row.id, { designNumber: e.target.value })}
                         placeholder="e.g. 501"
                         inputMode="text"
-                        className={`w-full min-h-[46px] rounded-xl border px-3.5 font-mono text-base font-bold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#9AA0AE] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20 ${
-                          dupErr ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                        className={`w-full min-h-[44px] rounded-xl border px-3 font-mono text-base font-bold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#9AA0AE] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20 ${
+                          dupErr
+                            ? 'border-[#B91C1C] bg-[#FEF2F2]'
+                            : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
                         }`}
                       />
-                      {dupErr ? (
-                        <p className="mt-1 flex items-start gap-1 text-xs font-medium text-[#B91C1C]">
-                          <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                          <span>{dupErr}</span>
-                        </p>
-                      ) : null}
                     </div>
 
                     <div>
                       <label className="block text-xs font-semibold text-[#555963] mb-1">
-                        {t('colorNameLabel', lang)} <span className="text-[#B91C1C]">*</span>
+                        {t('priceLabel', lang)}
                       </label>
-                      <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={row.priceInput}
+                        onChange={(e) =>
+                          updateRow(row.id, { priceInput: e.target.value.replace(/[^0-9.]/g, '') })
+                        }
+                        placeholder={mainPriceInput ? `${mainPriceInput}` : 'e.g. 450'}
+                        className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-semibold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
+                      />
+                    </div>
+                  </div>
+
+                  {dupErr ? (
+                    <p className="flex items-start gap-1 text-xs font-medium text-[#B91C1C]">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                      <span>{dupErr}</span>
+                    </p>
+                  ) : null}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#555963] mb-1">
+                      {t('colorNameLabel', lang)} <span className="text-[#B91C1C]">*</span>
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={row.colorName}
+                        onChange={(e) => handleColorNameChange(row.id, e.target.value)}
+                        placeholder="e.g. Red, Blue, Black"
+                        className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 text-sm font-medium text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
+                      />
+                      <label
+                        className="flex h-[44px] w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[#D4D7DF] bg-white hover:bg-[#F3F4F8]"
+                        title="Pick custom swatch color"
+                      >
+                        <ColorDot hex={row.colorHex} size="lg" />
                         <input
-                          type="text"
-                          value={row.colorName}
-                          onChange={(e) => handleColorNameChange(row.id, e.target.value)}
-                          placeholder="e.g. Red, Blue, Black"
-                          className="flex-1 min-w-0 min-h-[46px] rounded-xl border border-[#D4D7DF] px-3.5 text-sm font-medium text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
+                          type="color"
+                          value={row.colorHex}
+                          onChange={(e) => updateRow(row.id, { colorHex: e.target.value })}
+                          className="sr-only"
                         />
-                        <label
-                          className="flex h-[46px] w-[46px] shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[#D4D7DF] bg-white hover:bg-[#F3F4F8]"
-                          title="Pick custom swatch color"
-                        >
-                          <ColorDot hex={row.colorHex} size="lg" />
-                          <input
-                            type="color"
-                            value={row.colorHex}
-                            onChange={(e) => updateRow(row.id, { colorHex: e.target.value })}
-                            className="sr-only"
-                          />
-                        </label>
-                      </div>
+                      </label>
                     </div>
                   </div>
 
@@ -571,7 +691,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                   </div>
 
                   {/* Photo Upload Controls */}
-                  <div className="space-y-2.5">
+                  <div className="space-y-2">
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -655,7 +775,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
             <button
               type="button"
               onClick={handleAddRow}
-              className="w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl border border-[#C7CAD4] bg-white px-4 text-sm font-semibold text-[#1D2B4F] hover:bg-[#F3F4F8] active:scale-[0.99] transition-all"
+              className="w-full min-h-[46px] flex items-center justify-center gap-2 rounded-xl border border-[#C7CAD4] bg-white px-4 text-sm font-semibold text-[#1D2B4F] hover:bg-[#F3F4F8] active:scale-[0.99] transition-all"
             >
               <Plus className="h-4 w-4" />
               <span>{t('addAnotherColor', lang, true)}</span>
@@ -671,7 +791,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
         </form>
 
         {/* Sticky Footer Action */}
-        <div className="border-t border-[#E4E5EB] bg-white px-4 sm:px-5 py-3.5 pb-safe flex items-center gap-2.5 shrink-0">
+        <div className="border-t border-[#E4E5EB] bg-white px-4 py-3 pb-safe flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onClose}

@@ -6,7 +6,11 @@ import type {
   LanguageMode,
   MainDesign,
 } from '../types/catalogue';
-import { compressImageFile, createId } from '../utils/imageUtils';
+import {
+  compressImageFile,
+  createId,
+  type CompressedImageResult,
+} from '../utils/imageUtils';
 
 export class GarmentCatalogueDB extends Dexie {
   mainDesigns!: Table<MainDesign, string>;
@@ -42,9 +46,10 @@ export async function requestPersistentStorage(): Promise<boolean> {
 }
 
 export async function ensureInitialSeed(): Promise<void> {
-  await db.open();
+  if (!db.isOpen()) {
+    await db.open();
+  }
   void requestPersistentStorage();
-  // Keep catalogue completely empty by default (zero preloaded records or sample photos)
   const existing = await db.meta.get('initialized_v1');
   if (!existing) {
     await db.meta.put({ key: 'initialized_v1', value: 'true' });
@@ -82,109 +87,145 @@ export async function findDuplicateMainDesignCode(
   );
 }
 
+export interface ReadyPhotoInput {
+  fileName: string;
+  compressed: CompressedImageResult;
+}
+
 export interface NewVariantInput {
   designNumber: string;
   colorName: string;
   colorHex: string;
+  price?: number;
   notes?: string;
   files: File[];
+  readyPhotos?: ReadyPhotoInput[];
+}
+
+async function resolveVariantPhotos(
+  vInput: NewVariantInput,
+  variantId: string,
+  mainDesignId: string,
+  baseTs: number,
+): Promise<DesignPhoto[]> {
+  let items: ReadyPhotoInput[];
+  if (vInput.readyPhotos && vInput.readyPhotos.length > 0) {
+    items = vInput.readyPhotos;
+  } else {
+    items = await Promise.all(
+      vInput.files.map(async (file, idx) => ({
+        fileName: file.name || `${vInput.designNumber.trim()}_${idx + 1}.jpg`,
+        compressed: await compressImageFile(file),
+      })),
+    );
+  }
+
+  return items.map((item, pIdx) => ({
+    id: createId(),
+    variantId,
+    mainDesignId,
+    bytes: item.compressed.bytes,
+    mimeType: item.compressed.mimeType,
+    fileName: item.fileName || `${vInput.designNumber.trim()}_${pIdx + 1}.jpg`,
+    sizeBytes: item.compressed.sizeBytes,
+    width: item.compressed.width,
+    height: item.compressed.height,
+    sortOrder: pIdx,
+    createdAt: new Date(baseTs + pIdx).toISOString(),
+  }));
 }
 
 export async function createMainDesignWithVariants(input: {
   mainDesignCode: string;
   title?: string;
   description?: string;
+  price?: number;
   variants: NewVariantInput[];
 }): Promise<string> {
   const code = input.mainDesignCode.trim();
   if (!code) throw new Error('Main Design ID is required.');
 
-  const existingCode = await findDuplicateMainDesignCode(code);
-  if (existingCode) {
+  // Single fast parallel read for duplicate checking
+  const [allMains, allVariants] = await Promise.all([
+    db.mainDesigns.toArray(),
+    db.variants.toArray(),
+  ]);
+
+  if (allMains.some((m) => m.mainDesignCode.trim().toLowerCase() === code.toLowerCase())) {
     throw new Error(`Main Design ID "${code}" already exists.`);
   }
 
-  // Validate duplicates inside submission + against IndexedDB
+  const mainById = new Map(allMains.map((m) => [m.id, m]));
+  const existingByNo = new Map(
+    allVariants.map((v) => [v.designNumber.trim().toLowerCase(), v]),
+  );
+
   const seenInBatch = new Set<string>();
   for (const v of input.variants) {
     const num = v.designNumber.trim();
-    if (!num) throw new Error('Every colour row must have a Design Number.');
+    if (!num) throw new Error('Every color row must have a Design Number.');
     const key = num.toLowerCase();
     if (seenInBatch.has(key)) {
       throw new Error(`Duplicate Design Number "${num}" entered more than once.`);
     }
     seenInBatch.add(key);
 
-    const existing = await findDuplicateDesignNumber(num);
+    const existing = existingByNo.get(key);
     if (existing) {
       throw new Error(
-        `Design No. ${num} already exists under ${existing.mainDesign?.mainDesignCode ?? 'another design'} (${existing.variant.colorName}).`,
+        `Design No. ${num} already exists under ${mainById.get(existing.mainDesignId)?.mainDesignCode ?? 'another design'} (${existing.colorName}).`,
       );
     }
   }
 
-  // Compress images before transaction
   const mainDesignId = createId();
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
 
   const mainDesign: MainDesign = {
     id: mainDesignId,
     mainDesignCode: code,
     title: (input.title ?? '').trim(),
     description: (input.description ?? '').trim(),
+    price: input.price,
     createdAt: now,
     updatedAt: now,
   };
 
-  const variantsToAdd: DesignVariant[] = [];
-  const photosToAdd: DesignPhoto[] = [];
-
-  for (let i = 0; i < input.variants.length; i++) {
-    const vInput = input.variants[i];
-    const variantId = createId();
-    const ts = new Date(Date.now() + i).toISOString();
-
-    variantsToAdd.push({
-      id: variantId,
+  // Resolve/compress all variants' photos in parallel!
+  const variantsToAdd: DesignVariant[] = input.variants.map((vInput, i) => {
+    const ts = new Date(nowMs + i).toISOString();
+    return {
+      id: createId(),
       mainDesignId,
       designNumber: vInput.designNumber.trim(),
       colorName: vInput.colorName.trim() || 'Unspecified',
       colorHex: vInput.colorHex || '#64748B',
+      price: vInput.price ?? input.price,
       notes: (vInput.notes ?? '').trim(),
       createdAt: ts,
       updatedAt: ts,
-    });
+    };
+  });
 
-    for (let pIdx = 0; pIdx < vInput.files.length; pIdx++) {
-      const file = vInput.files[pIdx];
-      const compressed = await compressImageFile(file);
-      photosToAdd.push({
-        id: createId(),
-        variantId,
-        mainDesignId,
-        bytes: compressed.bytes,
-        mimeType: compressed.mimeType,
-        fileName: file.name || `${vInput.designNumber.trim()}_${pIdx + 1}.jpg`,
-        sizeBytes: compressed.sizeBytes,
-        width: compressed.width,
-        height: compressed.height,
-        sortOrder: pIdx,
-        createdAt: new Date(Date.now() + i * 10 + pIdx).toISOString(),
-      });
-    }
-  }
+  const photoBatches = await Promise.all(
+    input.variants.map((vInput, i) =>
+      resolveVariantPhotos(vInput, variantsToAdd[i].id, mainDesignId, nowMs + i * 10),
+    ),
+  );
+  const photosToAdd = photoBatches.flat();
 
-  await db.open();
   await db.transaction('rw', db.mainDesigns, db.variants, db.photos, async () => {
     await db.mainDesigns.put(mainDesign);
     if (variantsToAdd.length) await db.variants.bulkPut(variantsToAdd);
     if (photosToAdd.length) await db.photos.bulkPut(photosToAdd);
   });
 
-  // Verify the record actually committed to IndexedDB before reporting success
   const savedCheck = await db.mainDesigns.get(mainDesignId);
   if (!savedCheck) {
-    throw new Error('Device storage did not save this design. Check browser storage permission or exit Private/Incognito mode.');
+    throw new Error(
+      'Device storage did not save this design. Check browser storage permission or exit Private/Incognito mode.',
+    );
   }
   void requestPersistentStorage();
 
@@ -195,75 +236,64 @@ export async function addVariantsToMainDesign(
   mainDesignId: string,
   variants: NewVariantInput[],
 ): Promise<string[]> {
-  const parent = await db.mainDesigns.get(mainDesignId);
+  const [parent, allVariants] = await Promise.all([
+    db.mainDesigns.get(mainDesignId),
+    db.variants.toArray(),
+  ]);
   if (!parent) throw new Error('Selected Main Design was not found.');
+
+  const existingByNo = new Map(
+    allVariants.map((v) => [v.designNumber.trim().toLowerCase(), v]),
+  );
 
   const seenInBatch = new Set<string>();
   for (const v of variants) {
     const num = v.designNumber.trim();
-    if (!num) throw new Error('Every colour row must have a Design Number.');
+    if (!num) throw new Error('Every color row must have a Design Number.');
     const key = num.toLowerCase();
     if (seenInBatch.has(key)) {
       throw new Error(`Duplicate Design Number "${num}" entered more than once.`);
     }
     seenInBatch.add(key);
 
-    const existing = await findDuplicateDesignNumber(num);
+    const existing = existingByNo.get(key);
     if (existing) {
       throw new Error(
-        `Design No. ${num} already exists under ${existing.mainDesign?.mainDesignCode ?? 'another design'} (${existing.variant.colorName}).`,
+        `Design No. ${num} already exists under another design (${existing.colorName}).`,
       );
     }
   }
 
-  const createdIds: string[] = [];
-  const variantsToAdd: DesignVariant[] = [];
-  const photosToAdd: DesignPhoto[] = [];
-
-  for (let i = 0; i < variants.length; i++) {
-    const vInput = variants[i];
-    const variantId = createId();
-    const ts = new Date(Date.now() + i).toISOString();
-    createdIds.push(variantId);
-
-    variantsToAdd.push({
-      id: variantId,
+  const nowMs = Date.now();
+  const variantsToAdd: DesignVariant[] = variants.map((vInput, i) => {
+    const ts = new Date(nowMs + i).toISOString();
+    return {
+      id: createId(),
       mainDesignId,
       designNumber: vInput.designNumber.trim(),
       colorName: vInput.colorName.trim() || 'Unspecified',
       colorHex: vInput.colorHex || '#64748B',
+      price: vInput.price ?? parent.price,
       notes: (vInput.notes ?? '').trim(),
       createdAt: ts,
       updatedAt: ts,
-    });
+    };
+  });
 
-    for (let pIdx = 0; pIdx < vInput.files.length; pIdx++) {
-      const file = vInput.files[pIdx];
-      const compressed = await compressImageFile(file);
-      photosToAdd.push({
-        id: createId(),
-        variantId,
-        mainDesignId,
-        bytes: compressed.bytes,
-        mimeType: compressed.mimeType,
-        fileName: file.name || `${vInput.designNumber.trim()}_${pIdx + 1}.jpg`,
-        sizeBytes: compressed.sizeBytes,
-        width: compressed.width,
-        height: compressed.height,
-        sortOrder: pIdx,
-        createdAt: new Date(Date.now() + i * 10 + pIdx).toISOString(),
-      });
-    }
-  }
+  const photoBatches = await Promise.all(
+    variants.map((vInput, i) =>
+      resolveVariantPhotos(vInput, variantsToAdd[i].id, mainDesignId, nowMs + i * 10),
+    ),
+  );
+  const photosToAdd = photoBatches.flat();
+  const createdIds = variantsToAdd.map((v) => v.id);
 
-  await db.open();
   await db.transaction('rw', db.mainDesigns, db.variants, db.photos, async () => {
     await db.variants.bulkPut(variantsToAdd);
     if (photosToAdd.length) await db.photos.bulkPut(photosToAdd);
     await db.mainDesigns.update(mainDesignId, { updatedAt: new Date().toISOString() });
   });
 
-  // Verify at least the first added variant persisted
   if (createdIds[0]) {
     const savedCheck = await db.variants.get(createdIds[0]);
     if (!savedCheck) {
@@ -277,7 +307,7 @@ export async function addVariantsToMainDesign(
 
 export async function updateMainDesign(
   id: string,
-  updates: { mainDesignCode: string; title: string; description: string },
+  updates: { mainDesignCode: string; title: string; description: string; price?: number },
 ): Promise<void> {
   const code = updates.mainDesignCode.trim();
   if (!code) throw new Error('Main Design ID is required.');
@@ -288,13 +318,20 @@ export async function updateMainDesign(
     mainDesignCode: code,
     title: updates.title.trim(),
     description: updates.description.trim(),
+    price: updates.price,
     updatedAt: new Date().toISOString(),
   });
 }
 
 export async function updateVariant(
   id: string,
-  updates: { designNumber: string; colorName: string; colorHex: string; notes: string },
+  updates: {
+    designNumber: string;
+    colorName: string;
+    colorHex: string;
+    price?: number;
+    notes: string;
+  },
 ): Promise<void> {
   const num = updates.designNumber.trim();
   if (!num) throw new Error('Design Number is required.');
@@ -310,6 +347,7 @@ export async function updateVariant(
     designNumber: num,
     colorName: updates.colorName.trim() || 'Unspecified',
     colorHex: updates.colorHex || '#64748B',
+    price: updates.price,
     notes: updates.notes.trim(),
     updatedAt: new Date().toISOString(),
   });
@@ -322,26 +360,29 @@ export async function addPhotosToVariant(variantId: string, files: File[]): Prom
   const existing = await db.photos.where('variantId').equals(variantId).toArray();
   const maxOrder = existing.reduce((max, p) => Math.max(max, p.sortOrder), -1);
 
-  const newPhotos: DesignPhoto[] = [];
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    const compressed = await compressImageFile(file);
-    newPhotos.push({
-      id: createId(),
-      variantId,
-      mainDesignId: variant.mainDesignId,
-      bytes: compressed.bytes,
-      mimeType: compressed.mimeType,
-      fileName: file.name || `${variant.designNumber}_${maxOrder + i + 2}.jpg`,
-      sizeBytes: compressed.sizeBytes,
-      width: compressed.width,
-      height: compressed.height,
-      sortOrder: maxOrder + i + 1,
-      createdAt: new Date(Date.now() + i).toISOString(),
-    });
-  }
+  const compressedList = await Promise.all(
+    files.map(async (file, i) => ({
+      file,
+      compressed: await compressImageFile(file),
+      idx: i,
+    })),
+  );
 
-  await db.open();
+  const nowMs = Date.now();
+  const newPhotos: DesignPhoto[] = compressedList.map(({ file, compressed, idx }) => ({
+    id: createId(),
+    variantId,
+    mainDesignId: variant.mainDesignId,
+    bytes: compressed.bytes,
+    mimeType: compressed.mimeType,
+    fileName: file.name || `${variant.designNumber}_${maxOrder + idx + 2}.jpg`,
+    sizeBytes: compressed.sizeBytes,
+    width: compressed.width,
+    height: compressed.height,
+    sortOrder: maxOrder + idx + 1,
+    createdAt: new Date(nowMs + idx).toISOString(),
+  }));
+
   await db.transaction('rw', db.photos, db.variants, async () => {
     await db.photos.bulkPut(newPhotos);
     await db.variants.update(variantId, { updatedAt: new Date().toISOString() });
@@ -388,7 +429,7 @@ export async function clearAllCatalogueData(): Promise<void> {
     await db.photos.clear();
     await db.variants.clear();
     await db.mainDesigns.clear();
-    await db.meta.put({ key: 'seeded_v1', value: 'true' });
+    await db.meta.put({ key: 'initialized_v1', value: 'true' });
   });
 }
 

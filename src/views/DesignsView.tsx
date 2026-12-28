@@ -60,6 +60,16 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
           return a.mainDesign.mainDesignCode.localeCompare(b.mainDesign.mainDesignCode, undefined, {
             numeric: true,
           });
+        case 'priceAsc': {
+          const ap = a.price ?? a.mainDesign.price ?? Number.POSITIVE_INFINITY;
+          const bp = b.price ?? b.mainDesign.price ?? Number.POSITIVE_INFINITY;
+          return ap - bp;
+        }
+        case 'priceDesc': {
+          const ap = a.price ?? a.mainDesign.price ?? -1;
+          const bp = b.price ?? b.mainDesign.price ?? -1;
+          return bp - ap;
+        }
         case 'newest':
         default:
           return b.createdAt.localeCompare(a.createdAt);
@@ -89,6 +99,10 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
           return a.mainDesignCode.localeCompare(b.mainDesignCode, undefined, { numeric: true });
         case 'designNoDesc':
           return b.mainDesignCode.localeCompare(a.mainDesignCode, undefined, { numeric: true });
+        case 'priceAsc':
+          return (a.price ?? Number.POSITIVE_INFINITY) - (b.price ?? Number.POSITIVE_INFINITY);
+        case 'priceDesc':
+          return (b.price ?? -1) - (a.price ?? -1);
         case 'newest':
         default:
           return b.updatedAt.localeCompare(a.updatedAt);
@@ -138,6 +152,8 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
             <option value="designNoAsc">{t('sortNoAsc', lang, true)}</option>
             <option value="designNoDesc">{t('sortNoDesc', lang, true)}</option>
             <option value="mainIdAsc">{t('sortMainId', lang, true)}</option>
+            <option value="priceAsc">{t('sortPriceAsc', lang, true)}</option>
+            <option value="priceDesc">{t('sortPriceDesc', lang, true)}</option>
           </select>
 
           <button

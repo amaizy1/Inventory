@@ -1,6 +1,7 @@
 import React from 'react';
 import { Images } from 'lucide-react';
 import type { VariantWithDetails } from '../types/catalogue';
+import { formatPrice } from '../utils/imageUtils';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 
@@ -16,6 +17,7 @@ export const VariantCard: React.FC<VariantCardProps> = ({
   showMainCode = true,
 }) => {
   const photoCount = variant.photos.length;
+  const priceText = formatPrice(variant.price ?? variant.mainDesign.price);
 
   return (
     <button
@@ -45,17 +47,28 @@ export const VariantCard: React.FC<VariantCardProps> = ({
           <span className="font-mono text-[15px] font-bold tracking-tight text-[#14161A] tabular-nums truncate">
             {variant.designNumber}
           </span>
-          {showMainCode ? (
+          {priceText ? (
+            <span className="font-mono text-[13px] font-bold text-[#1D2B4F] tabular-nums shrink-0">
+              {priceText}
+            </span>
+          ) : showMainCode ? (
             <span className="font-mono text-[11px] font-medium text-[#7F8594] tabular-nums shrink-0">
               {variant.mainDesign.mainDesignCode}
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-1.5 min-w-0">
-          <ColorDot hex={variant.colorHex} size="sm" />
-          <span className="text-[13px] font-medium text-[#555963] truncate">
-            {variant.colorName}
-          </span>
+        <div className="flex items-center justify-between gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <ColorDot hex={variant.colorHex} size="sm" />
+            <span className="text-[13px] font-medium text-[#555963] truncate">
+              {variant.colorName}
+            </span>
+          </div>
+          {priceText && showMainCode ? (
+            <span className="font-mono text-[11px] font-medium text-[#7F8594] tabular-nums shrink-0">
+              {variant.mainDesign.mainDesignCode}
+            </span>
+          ) : null}
         </div>
       </div>
     </button>

@@ -366,6 +366,7 @@ export default function App() {
                 lang={lang}
                 onChangeLang={setLang}
                 onNotify={notify}
+                onDataChanged={() => setRefreshTick((n) => n + 1)}
               />
             ) : null}
           </>

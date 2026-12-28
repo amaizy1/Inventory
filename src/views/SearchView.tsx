@@ -47,10 +47,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
         g.mainDesignCode.toLowerCase().includes(q) ||
         g.title.toLowerCase().includes(q) ||
         g.description.toLowerCase().includes(q) ||
+        (g.price !== undefined && String(g.price).includes(q)) ||
         g.variants.some(
           (v) =>
             v.designNumber.toLowerCase().includes(q) ||
-            v.colorName.toLowerCase().includes(q),
+            v.colorName.toLowerCase().includes(q) ||
+            (v.price !== undefined && String(v.price).includes(q)),
         )
       );
     });
@@ -61,12 +63,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
     const list = allVariants.filter((v) => {
       if (cKey && v.colorName.trim().toLowerCase() !== cKey) return false;
       if (!q) return Boolean(cKey);
+      const effectivePrice = v.price ?? v.mainDesign.price;
       return (
         v.designNumber.toLowerCase().includes(q) ||
         v.colorName.toLowerCase().includes(q) ||
         v.mainDesign.mainDesignCode.toLowerCase().includes(q) ||
         v.mainDesign.title.toLowerCase().includes(q) ||
-        v.notes.toLowerCase().includes(q)
+        v.notes.toLowerCase().includes(q) ||
+        (effectivePrice !== undefined && String(effectivePrice).includes(q))
       );
     });
 

@@ -47,6 +47,8 @@ const DICT = {
   sortNoAsc: { en: 'Design No. ↑', hi: 'डिज़ाइन नं. ↑' },
   sortNoDesc: { en: 'Design No. ↓', hi: 'डिज़ाइन नं. ↓' },
   sortMainId: { en: 'Main ID ↑', hi: 'मुख्य आईडी ↑' },
+  sortPriceAsc: { en: 'Price ↑', hi: 'कीमत ↑' },
+  sortPriceDesc: { en: 'Price ↓', hi: 'कीमत ↓' },
 
   // Search
   searchPlaceholder: {
@@ -72,6 +74,7 @@ const DICT = {
   selectMainDesign: { en: 'Select Main Design', hi: 'मुख्य डिज़ाइन चुनें' },
   designNumberLabel: { en: 'Design No.', hi: 'डिज़ाइन नं.' },
   colorNameLabel: { en: 'Color Name', hi: 'रंग का नाम' },
+  priceLabel: { en: 'Price (₹)', hi: 'कीमत (₹)' },
   variantNotesLabel: { en: 'Notes (optional)', hi: 'नोट्स (वैकल्पिक)' },
   addAnotherColor: { en: 'Add Another Color & Design No.', hi: 'एक और रंग व डिज़ाइन नं. जोड़ें' },
   uploadPhotos: { en: 'Gallery Photos', hi: 'गैलरी से फ़ोटो' },

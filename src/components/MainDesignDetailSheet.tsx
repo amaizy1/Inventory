@@ -10,7 +10,7 @@ import {
 import { deleteMainDesign, updateMainDesign } from '../db/catalogueDb';
 import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
-import { formatShortDate } from '../utils/imageUtils';
+import { formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -34,6 +34,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
 }) => {
   const [editing, setEditing] = useState(false);
   const [code, setCode] = useState('');
+  const [priceInput, setPriceInput] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +44,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
     if (!group) return;
     setEditing(false);
     setCode(group.mainDesignCode);
+    setPriceInput(group.price !== undefined && group.price > 0 ? String(group.price) : '');
     setTitle(group.title);
     setDescription(group.description);
     setError(null);
@@ -66,6 +68,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
         mainDesignCode: code,
         title,
         description,
+        price: parsePriceInput(priceInput),
       });
       setEditing(false);
       onNotify(`Updated ${code.trim()}.`);
@@ -135,19 +138,34 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
           {/* Header / Edit Panel */}
           {editing ? (
             <div className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-[#555963] mb-1">
-                  {t('mainDesignIdLabel', lang)}
-                </label>
-                <input
-                  type="text"
-                  value={code}
-                  onChange={(e) => {
-                    setCode(e.target.value);
-                    setError(null);
-                  }}
-                  className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-bold text-[#14161A]"
-                />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    {t('mainDesignIdLabel', lang)}
+                  </label>
+                  <input
+                    type="text"
+                    value={code}
+                    onChange={(e) => {
+                      setCode(e.target.value);
+                      setError(null);
+                    }}
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-bold text-[#14161A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    {t('priceLabel', lang)}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={priceInput}
+                    onChange={(e) => setPriceInput(e.target.value.replace(/[^0-9.]/g, ''))}
+                    placeholder="e.g. 450"
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-bold text-[#14161A]"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#555963] mb-1">
@@ -198,9 +216,16 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
           ) : (
             <div className="rounded-2xl bg-white border border-[#E4E5EB] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="min-w-0">
-                <h2 className="font-mono text-2xl font-bold tracking-tight text-[#14161A] tabular-nums">
-                  {group.mainDesignCode}
-                </h2>
+                <div className="flex items-baseline gap-3">
+                  <h2 className="font-mono text-2xl font-bold tracking-tight text-[#14161A] tabular-nums">
+                    {group.mainDesignCode}
+                  </h2>
+                  {formatPrice(group.price) ? (
+                    <span className="font-mono text-xl font-bold text-[#1D2B4F] tabular-nums">
+                      {formatPrice(group.price)}
+                    </span>
+                  ) : null}
+                </div>
                 {group.title ? (
                   <p className="mt-1 text-base font-medium text-[#3A3E47]">{group.title}</p>
                 ) : null}
@@ -270,9 +295,16 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                           className="h-full w-full"
                         />
                       </div>
-                      <div className="p-3">
-                        <div className="font-mono text-[15px] font-bold text-[#14161A] tabular-nums">
-                          {v.designNumber}
+                      <div className="px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="font-mono text-[15px] font-bold text-[#14161A] tabular-nums">
+                            {v.designNumber}
+                          </div>
+                          {formatPrice(v.price ?? group.price) ? (
+                            <span className="font-mono text-xs font-bold text-[#1D2B4F] tabular-nums">
+                              {formatPrice(v.price ?? group.price)}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5">
                           <ColorDot hex={v.colorHex} size="sm" />
@@ -292,6 +324,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                       <tr className="border-b border-[#EFEFF4] text-left text-xs font-semibold text-[#7F8594]">
                         <th className="px-4 py-2.5">{t('designNumberLabel', lang, true)}</th>
                         <th className="px-4 py-2.5">{t('colorNameLabel', lang, true)}</th>
+                        <th className="px-4 py-2.5 text-right">{t('priceLabel', lang, true)}</th>
                         <th className="px-4 py-2.5 text-right">{t('totalPhotos', lang, true)}</th>
                       </tr>
                     </thead>
@@ -310,6 +343,9 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                               <ColorDot hex={v.colorHex} size="sm" />
                               <span>{v.colorName}</span>
                             </div>
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-semibold text-[#1D2B4F] tabular-nums">
+                            {formatPrice(v.price ?? group.price) ?? '—'}
                           </td>
                           <td className="px-4 py-3 text-right text-[#555963] tabular-nums">
                             {v.photos.length}

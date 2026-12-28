@@ -7,52 +7,112 @@ export interface CompressedImageResult {
   sizeBytes: number;
 }
 
-const MAX_DIMENSION = 1280;
-const JPEG_QUALITY = 0.78;
+// Tuned for crisp mobile garment photos while keeping saving & offline storage ultra-fast
+const MAX_DIMENSION = 1080;
+const JPEG_QUALITY = 0.74;
+const STEP_TIMEOUT_MS = 4500;
 
-async function decodeImageFallback(file: File | Blob): Promise<{
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(`${label} timed out`));
+    }, ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+function dataUrlToUint8Array(dataUrl: string): Uint8Array {
+  const commaIdx = dataUrl.indexOf(',');
+  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function decodeImageFast(file: File | Blob): Promise<{
   source: CanvasImageSource;
   width: number;
   height: number;
   cleanup: () => void;
 }> {
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const bitmap = await createImageBitmap(file);
-      return {
-        source: bitmap,
-        width: bitmap.width,
-        height: bitmap.height,
-        cleanup: () => bitmap.close(),
-      };
-    } catch {
-      // Fall back to HTMLImageElement for Android WebViews / formats where createImageBitmap throws
-    }
+  // Fast path: HTMLImageElement with ObjectURL is the most reliable & fastest across Android WebViews/Chrome
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    await withTimeout(
+      new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('Could not load image file.'));
+        img.src = url;
+      }),
+      STEP_TIMEOUT_MS,
+      'Image load',
+    );
+    return {
+      source: img,
+      width: img.naturalWidth || img.width,
+      height: img.naturalHeight || img.height,
+      cleanup: () => URL.revokeObjectURL(url),
+    };
+  } catch {
+    URL.revokeObjectURL(url);
   }
 
-  const url = URL.createObjectURL(file);
-  const img = new Image();
-  img.decoding = 'async';
+  // Secondary fallback: createImageBitmap
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await withTimeout(createImageBitmap(file), STEP_TIMEOUT_MS, 'Image decode');
+    return {
+      source: bitmap,
+      width: bitmap.width,
+      height: bitmap.height,
+      cleanup: () => bitmap.close(),
+    };
+  }
 
-  await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
-    img.onerror = () => reject(new Error('Could not read this image file.'));
-    img.src = url;
-  });
-
-  return {
-    source: img,
-    width: img.naturalWidth || img.width,
-    height: img.naturalHeight || img.height,
-    cleanup: () => URL.revokeObjectURL(url),
-  };
+  throw new Error('Could not decode this photo format. Try a JPEG or PNG photo.');
 }
 
 export async function compressImageFile(
   file: File | Blob,
   maxDimension = MAX_DIMENSION,
 ): Promise<CompressedImageResult> {
-  const decoded = await decodeImageFallback(file);
+  // Fast skip: if already small JPEG/WebP under 220 KB, store raw bytes directly with zero re-encoding delay!
+  const isSmallWebImage =
+    file.size > 0 &&
+    file.size <= 220 * 1024 &&
+    (file.type === 'image/jpeg' || file.type === 'image/webp' || file.type === 'image/png');
+
+  if (isSmallWebImage) {
+    try {
+      const directBytes = await file.arrayBuffer();
+      const mimeType = file.type || 'image/jpeg';
+      return {
+        blob: new Blob([directBytes], { type: mimeType }),
+        bytes: directBytes,
+        mimeType,
+        width: 0,
+        height: 0,
+        sizeBytes: directBytes.byteLength,
+      };
+    } catch {
+      // Fall through to canvas compression
+    }
+  }
+
+  const decoded = await decodeImageFast(file);
   try {
     let targetW = decoded.width;
     let targetH = decoded.height;
@@ -75,23 +135,35 @@ export async function compressImageFile(
       throw new Error('Canvas context unavailable');
     }
 
-    // Fill white background for transparent PNGs converted to JPEG
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
 
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (result) => {
-          if (result) resolve(result);
-          else reject(new Error('Image compression failed'));
-        },
-        'image/jpeg',
-        JPEG_QUALITY,
+    // Try fast toBlob with timeout; fallback synchronously to toDataURL (never hangs on Android!)
+    let bytes: ArrayBuffer;
+    let blob: Blob;
+    try {
+      blob = await withTimeout(
+        new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob(
+            (result) => {
+              if (result) resolve(result);
+              else reject(new Error('toBlob returned null'));
+            },
+            'image/jpeg',
+            JPEG_QUALITY,
+          );
+        }),
+        2500,
+        'Image encode',
       );
-    });
-
-    const bytes = await blob.arrayBuffer();
+      bytes = await blob.arrayBuffer();
+    } catch {
+      const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+      const u8 = dataUrlToUint8Array(dataUrl);
+      bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+      blob = new Blob([bytes], { type: 'image/jpeg' });
+    }
 
     return {
       blob,
@@ -106,11 +178,16 @@ export async function compressImageFile(
   }
 }
 
-export function getPhotoBlob(photo: {
-  blob?: Blob | null;
-  bytes?: ArrayBuffer | Uint8Array | null;
-  mimeType?: string;
-} | null | undefined): Blob | null {
+export function getPhotoBlob(
+  photo:
+    | {
+        blob?: Blob | null;
+        bytes?: ArrayBuffer | Uint8Array | null;
+        mimeType?: string;
+      }
+    | null
+    | undefined,
+): Blob | null {
   if (!photo) return null;
   if (photo.bytes) {
     try {
@@ -159,6 +236,22 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function formatPrice(price: number | undefined | null): string | null {
+  if (price === undefined || price === null || Number.isNaN(price) || price <= 0) return null;
+  const formatted = Number.isInteger(price)
+    ? price.toLocaleString('en-IN')
+    : price.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  return `₹${formatted}`;
+}
+
+export function parsePriceInput(raw: string): number | undefined {
+  const cleaned = raw.replace(/[^0-9.]/g, '').trim();
+  if (!cleaned) return undefined;
+  const val = parseFloat(cleaned);
+  if (Number.isNaN(val) || val < 0) return undefined;
+  return val;
 }
 
 export function formatShortDate(iso: string): string {

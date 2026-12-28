@@ -20,7 +20,7 @@ import {
 import type { LanguageMode, VariantWithDetails } from '../types/catalogue';
 import { COLOR_PRESETS, guessColorHex } from '../utils/colors';
 import { t } from '../utils/i18n';
-import { formatBytes, formatShortDate } from '../utils/imageUtils';
+import { formatBytes, formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -51,6 +51,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
   const [editNo, setEditNo] = useState('');
   const [editColor, setEditColor] = useState('');
   const [editHex, setEditHex] = useState('#1D2B4F');
+  const [editPrice, setEditPrice] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -67,6 +68,13 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
     setEditNo(variant.designNumber);
     setEditColor(variant.colorName);
     setEditHex(variant.colorHex);
+    setEditPrice(
+      variant.price !== undefined && variant.price > 0
+        ? String(variant.price)
+        : variant.mainDesign.price !== undefined && variant.mainDesign.price > 0
+          ? String(variant.mainDesign.price)
+          : '',
+    );
     setEditNotes(variant.notes);
     setEditError(null);
   }, [variant?.id]);
@@ -113,6 +121,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
         designNumber: editNo,
         colorName: editColor,
         colorHex: editHex,
+        price: parsePriceInput(editPrice),
         notes: editNotes,
       });
       setEditing(false);
@@ -336,19 +345,34 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                   Edit {t('designNumberLabel', lang, true)}
                 </h3>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#555963] mb-1">
-                    {t('designNumberLabel', lang)}
-                  </label>
-                  <input
-                    type="text"
-                    value={editNo}
-                    onChange={(e) => {
-                      setEditNo(e.target.value);
-                      setEditError(null);
-                    }}
-                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-bold text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
-                  />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#555963] mb-1">
+                      {t('designNumberLabel', lang)}
+                    </label>
+                    <input
+                      type="text"
+                      value={editNo}
+                      onChange={(e) => {
+                        setEditNo(e.target.value);
+                        setEditError(null);
+                      }}
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-bold text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#555963] mb-1">
+                      {t('priceLabel', lang)}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={editPrice}
+                      onChange={(e) => setEditPrice(e.target.value.replace(/[^0-9.]/g, ''))}
+                      placeholder="e.g. 450"
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 font-mono text-base font-bold text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -441,9 +465,16 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                   >
                     Main Design: {variant.mainDesign.mainDesignCode}
                   </button>
-                  <h2 className="mt-1 font-mono text-3xl font-bold tracking-tight text-[#14161A] tabular-nums">
-                    {variant.designNumber}
-                  </h2>
+                  <div className="mt-1 flex items-baseline justify-between gap-3">
+                    <h2 className="font-mono text-3xl font-bold tracking-tight text-[#14161A] tabular-nums">
+                      {variant.designNumber}
+                    </h2>
+                    {formatPrice(variant.price ?? variant.mainDesign.price) ? (
+                      <span className="font-mono text-2xl font-bold text-[#1D2B4F] tabular-nums shrink-0">
+                        {formatPrice(variant.price ?? variant.mainDesign.price)}
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="mt-2 flex items-center gap-2 text-base font-medium text-[#3A3E47]">
                     <ColorDot hex={variant.colorHex} size="lg" />
                     <span>{variant.colorName}</span>
