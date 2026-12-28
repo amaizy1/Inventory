@@ -212,6 +212,19 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                   <span>{t('saveChanges', lang, true)}</span>
                 </button>
               </div>
+              <div className="pt-2.5 border-t border-[#EFEFF4]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditing(false);
+                    onAddColorToThis(group.id);
+                  }}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#1D2B4F]/45 bg-[#F2F4F9] px-3 text-sm font-semibold text-[#1D2B4F] hover:bg-[#E7EBF4] transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add New Color / Item in {group.mainDesignCode}</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="rounded-2xl bg-white border border-[#E4E5EB] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

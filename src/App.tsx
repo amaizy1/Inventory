@@ -655,6 +655,7 @@ export default function App() {
         onClose={() => goBackOrFallback({ selectedVariantId: null, lightboxOpen: false })}
         onSelectSibling={(id) => replaceNavState({ selectedVariantId: id, lightboxOpen: false })}
         onOpenMainDesign={openMainDesignSheet}
+        onAddColorToMain={(mainId) => openAddColor(mainId)}
         onNotify={notify}
       />
 

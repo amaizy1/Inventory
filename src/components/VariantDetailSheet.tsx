@@ -7,6 +7,7 @@ import {
   ImagePlus,
   Maximize2,
   Pencil,
+  Plus,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ interface VariantDetailSheetProps {
   onClose: () => void;
   onSelectSibling: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
+  onAddColorToMain?: (mainDesignId: string) => void;
   onNotify: (message: string) => void;
   lightboxOpen?: boolean;
   onLightboxOpenChange?: (open: boolean) => void;
@@ -45,6 +47,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
   onClose,
   onSelectSibling,
   onOpenMainDesign,
+  onAddColorToMain,
   onNotify,
   lightboxOpen: controlledLightboxOpen,
   onLightboxOpenChange,
@@ -466,6 +469,24 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                     <span>{t('saveChanges', lang, true)}</span>
                   </button>
                 </div>
+
+                {onAddColorToMain ? (
+                  <div className="pt-2.5 border-t border-[#EFEFF4]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(false);
+                        onAddColorToMain(variant.mainDesign.id);
+                      }}
+                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#1D2B4F]/45 bg-[#F2F4F9] px-3 text-sm font-semibold text-[#1D2B4F] hover:bg-[#E7EBF4] transition-colors"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>
+                        Add New Color / Item in {variant.mainDesign.mainDesignCode}
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-4">
@@ -529,7 +550,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
             )}
 
             {/* Sibling Colors under same Main Design */}
-            {siblingVariants.length > 1 ? (
+            {siblingVariants.length > 1 || onAddColorToMain ? (
               <div className="rounded-2xl bg-white border border-[#E4E5EB] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-[#14161A]">
@@ -583,6 +604,17 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                       </button>
                     );
                   })}
+
+                  {onAddColorToMain ? (
+                    <button
+                      type="button"
+                      onClick={() => onAddColorToMain(variant.mainDesign.id)}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#1D2B4F]/45 bg-[#F8F9FC] p-2 min-h-[66px] text-xs font-semibold text-[#1D2B4F] hover:bg-[#EEF2FA] transition-colors"
+                    >
+                      <Plus className="h-4 w-4 shrink-0" />
+                      <span>Add Color</span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : null}
