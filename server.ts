@@ -12,8 +12,6 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Signing key strictly in server memory (random fallback avoids .env leakage)
-const SESSION_KEY = crypto.randomBytes(32);
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 
 // In-memory revocation set & IP rate-limit tracker
@@ -25,6 +23,17 @@ function getConfiguredCredentials(): { username: string; password: string } | nu
   const password = process.env.ADMIN_PASSWORD || '';
   if (!username || !password) return null;
   return { username, password };
+}
+
+function deriveSessionKey(creds: { username: string; password: string }): Buffer {
+  const explicitSecret = process.env.SESSION_SECRET || '';
+  if (explicitSecret.length >= 16) {
+    return crypto.createHash('sha256').update(explicitSecret).digest();
+  }
+  return crypto
+    .createHmac('sha256', creds.password)
+    .update(`gdc-session:${creds.username.toLowerCase()}`)
+    .digest();
 }
 
 function safeEqualText(a: string, b: string): boolean {
@@ -49,24 +58,36 @@ function getClientIp(req: Request): string {
   return req.socket.remoteAddress || 'unknown';
 }
 
-function signSessionToken(username: string): { token: string; expiresAt: number } {
+function signSessionToken(creds: { username: string; password: string }): {
+  token: string;
+  expiresAt: number;
+} {
   const expiresAt = Date.now() + SESSION_TTL_MS;
   const nonce = crypto.randomBytes(12).toString('base64url');
-  const payload = Buffer.from(JSON.stringify({ u: username, e: expiresAt, n: nonce })).toString(
-    'base64url',
-  );
-  const sig = crypto.createHmac('sha256', SESSION_KEY).update(payload).digest('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ u: creds.username, e: expiresAt, n: nonce }),
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', deriveSessionKey(creds))
+    .update(payload)
+    .digest('base64url');
   return { token: `${payload}.${sig}`, expiresAt };
 }
 
 function verifySessionToken(token: string): { username: string; expiresAt: number } | null {
   if (!token || revokedTokens.has(token)) return null;
+  const creds = getConfiguredCredentials();
+  if (!creds) return null;
+
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   if (!payload || !sig) return null;
 
-  const expectedSig = crypto.createHmac('sha256', SESSION_KEY).update(payload).digest('base64url');
+  const expectedSig = crypto
+    .createHmac('sha256', deriveSessionKey(creds))
+    .update(payload)
+    .digest('base64url');
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
@@ -80,8 +101,6 @@ function verifySessionToken(token: string): { username: string; expiresAt: numbe
     };
     if (typeof decoded.u !== 'string' || typeof decoded.e !== 'number') return null;
     if (Date.now() > decoded.e) return null;
-    const creds = getConfiguredCredentials();
-    if (!creds) return null;
     if (decoded.u.trim().toLowerCase() !== creds.username.toLowerCase()) return null;
     return { username: creds.username, expiresAt: decoded.e };
   } catch {
@@ -171,7 +190,7 @@ async function startServer() {
     }
 
     ipAttempts.delete(ip);
-    const { token, expiresAt } = signSessionToken(creds.username);
+    const { token, expiresAt } = signSessionToken(creds);
     res.json({ ok: true, token, username: creds.username, expiresAt });
   });
 

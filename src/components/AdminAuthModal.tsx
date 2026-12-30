@@ -215,15 +215,15 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
           <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 text-xs leading-relaxed text-[#92400E] space-y-2">
             <p className="font-bold">Owner credentials not set yet</p>
             <p>
-              Public account creation is disabled so nobody else can claim this app. To activate
-              your private login, set these two environment secrets in your hosting / AI Studio{' '}
-              <strong>Secrets</strong> panel:
+              Public account creation is disabled so nobody else can claim this app. Set these two
+              variables in <strong>Vercel → Settings → Environment Variables</strong> (or AI Studio{' '}
+              <strong>Secrets</strong>):
             </p>
             <div className="rounded-lg bg-white/80 border border-[#FDE68A] px-2.5 py-2 font-mono text-[11px] text-[#78350F]">
               <div>ADMIN_USERNAME</div>
               <div>ADMIN_PASSWORD</div>
             </div>
-            <p>After saving them, reload this app and sign in here.</p>
+            <p>Save them, redeploy/reload this app, and sign in here.</p>
           </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
