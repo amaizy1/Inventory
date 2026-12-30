@@ -41,17 +41,10 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
     return defaultVariant;
   }, [group.variants, selectedVariantId, defaultVariant]);
 
-  const hasSelectedSwatch = Boolean(
-    selectedVariantId && group.variants.some((v) => v.id === selectedVariantId),
-  );
-  const displayNumber =
-    hasSelectedSwatch && activeVariant?.designNumber
-      ? activeVariant.designNumber
-      : group.mainDesignCode;
+  const displayNumber = activeVariant?.designNumber || group.mainDesignCode;
   const showMainCodeHint =
-    hasSelectedSwatch &&
-    activeVariant?.designNumber &&
-    activeVariant.designNumber.trim().toLowerCase() !==
+    Boolean(activeVariant?.designNumber) &&
+    activeVariant!.designNumber.trim().toLowerCase() !==
       group.mainDesignCode.trim().toLowerCase();
 
   // Show active color's price, or fall back to main design price / lowest variant price
@@ -173,6 +166,17 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
             </span>
           ) : null}
         </div>
+
+        {activeVariant ? (
+          <div className="flex items-center justify-between gap-1.5 min-w-0 text-[11px] text-[#555963] leading-tight">
+            <span className="truncate font-medium">{activeVariant.colorName}</span>
+            {showMainCodeHint ? (
+              <span className="text-[#7F8594] truncate shrink-0">
+                {group.title ? group.title : `${variantCount} ${colorLabel}`}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
