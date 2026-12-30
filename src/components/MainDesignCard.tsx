@@ -34,6 +34,19 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
     return defaultVariant;
   }, [group.variants, selectedVariantId, defaultVariant]);
 
+  const hasSelectedSwatch = Boolean(
+    selectedVariantId && group.variants.some((v) => v.id === selectedVariantId),
+  );
+  const displayNumber =
+    hasSelectedSwatch && activeVariant?.designNumber
+      ? activeVariant.designNumber
+      : group.mainDesignCode;
+  const showMainCodeHint =
+    hasSelectedSwatch &&
+    activeVariant?.designNumber &&
+    activeVariant.designNumber.trim().toLowerCase() !==
+      group.mainDesignCode.trim().toLowerCase();
+
   // Show active color's price, or fall back to main design price / lowest variant price
   const priceText = useMemo(() => {
     const activePrice = activeVariant?.price ?? group.price;
@@ -67,7 +80,7 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
       >
         <BlobImage
           blob={activeVariant?.coverPhoto?.blob}
-          alt={`${group.mainDesignCode}${group.title ? ` - ${group.title}` : ''}`}
+          alt={`${displayNumber}${group.title ? ` - ${group.title}` : ''}`}
           colorHex={activeVariant?.colorHex}
           label={activeVariant?.colorName ?? group.mainDesignCode}
           className="h-full w-full"
@@ -90,7 +103,7 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
           className="w-full flex items-center justify-between gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D2B4F] rounded-sm"
         >
           <span className="font-mono text-[15px] font-bold tracking-tight text-[#14161A] tabular-nums truncate">
-            {group.mainDesignCode}
+            {displayNumber}
           </span>
           {priceText ? (
             <span className="font-mono text-[13px] font-bold text-[#1D2B4F] tabular-nums shrink-0">
@@ -139,7 +152,11 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
             </span>
           )}
 
-          {priceText ? (
+          {showMainCodeHint ? (
+            <span className="font-mono text-[11px] font-medium text-[#7F8594] tabular-nums truncate min-w-0 text-right">
+              {group.mainDesignCode}
+            </span>
+          ) : priceText ? (
             <span className="text-[11px] font-medium text-[#7F8594] tabular-nums truncate min-w-0 text-right">
               {group.title ? group.title : `${variantCount} ${colorLabel}`}
             </span>
