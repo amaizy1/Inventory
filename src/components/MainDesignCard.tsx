@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Layers } from 'lucide-react';
 import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
@@ -19,12 +19,19 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
   lang,
   onOpenGroup,
 }) => {
-  const defaultVariant = useMemo(
-    () => group.variants.find((v) => Boolean(v.coverPhoto?.blob)) ?? group.variants[0] ?? null,
-    [group.variants],
-  );
+  const defaultVariant = useMemo(() => {
+    if (group.coverVariantId) {
+      const explicit = group.variants.find((v) => v.id === group.coverVariantId);
+      if (explicit) return explicit;
+    }
+    return group.variants.find((v) => Boolean(v.coverPhoto?.blob)) ?? group.variants[0] ?? null;
+  }, [group.coverVariantId, group.variants]);
 
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedVariantId(null);
+  }, [group.coverVariantId]);
 
   const activeVariant = useMemo(() => {
     if (selectedVariantId) {

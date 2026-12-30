@@ -16,6 +16,7 @@ import {
   deletePhoto,
   deleteVariant,
   setCoverPhoto,
+  setMainDesignCoverVariant,
   updateVariant,
 } from '../db/catalogueDb';
 import type { LanguageMode, VariantWithDetails } from '../types/catalogue';
@@ -315,6 +316,39 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                   <span>{t('setCover', lang, true)}</span>
                 </button>
               ) : null}
+
+              {siblingVariants.length > 1 ? (() => {
+                const effectiveMainCoverId =
+                  variant.mainDesign.coverVariantId &&
+                  siblingVariants.some((s) => s.id === variant.mainDesign.coverVariantId)
+                    ? variant.mainDesign.coverVariantId
+                    : (siblingVariants.find((s) => Boolean(s.coverPhoto?.blob))?.id ??
+                      siblingVariants[0]?.id);
+                const isMainCover = variant.id === effectiveMainCoverId;
+                return (
+                  <button
+                    type="button"
+                    disabled={isMainCover}
+                    onClick={() => {
+                      void setMainDesignCoverVariant(variant.mainDesign.id, variant.id).then(() => {
+                        onNotify(
+                          `${variant.designNumber} (${variant.colorName}) set as ${variant.mainDesign.mainDesignCode} cover.`,
+                        );
+                      });
+                    }}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                      isMainCover
+                        ? 'border-[#1D2B4F]/25 bg-[#F2F4F9] text-[#1D2B4F]'
+                        : 'border-[#D4D7DF] bg-white text-[#14161A] hover:bg-[#F3F4F8]'
+                    }`}
+                  >
+                    <Star
+                      className={`h-4 w-4 ${isMainCover ? 'fill-[#FBBF24] text-[#C69214]' : 'text-[#C69214]'}`}
+                    />
+                    <span>{isMainCover ? 'Main Cover' : 'Set as Main Cover'}</span>
+                  </button>
+                );
+              })() : null}
 
               {activePhoto ? (
                 <button

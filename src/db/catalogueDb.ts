@@ -405,14 +405,30 @@ export async function setCoverPhoto(variantId: string, photoId: string): Promise
   });
 }
 
+export async function setMainDesignCoverVariant(
+  mainDesignId: string,
+  variantId: string,
+): Promise<void> {
+  await db.mainDesigns.update(mainDesignId, {
+    coverVariantId: variantId,
+  });
+}
+
 export async function deletePhoto(photoId: string): Promise<void> {
   await db.photos.delete(photoId);
 }
 
 export async function deleteVariant(variantId: string): Promise<void> {
-  await db.transaction('rw', db.variants, db.photos, async () => {
+  await db.transaction('rw', db.mainDesigns, db.variants, db.photos, async () => {
+    const existing = await db.variants.get(variantId);
     await db.photos.where('variantId').equals(variantId).delete();
     await db.variants.delete(variantId);
+    if (existing) {
+      const parent = await db.mainDesigns.get(existing.mainDesignId);
+      if (parent?.coverVariantId === variantId) {
+        await db.mainDesigns.update(existing.mainDesignId, { coverVariantId: undefined });
+      }
+    }
   });
 }
 

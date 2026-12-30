@@ -5,9 +5,14 @@ import {
   Check,
   Pencil,
   Plus,
+  Star,
   Trash2,
 } from 'lucide-react';
-import { deleteMainDesign, updateMainDesign } from '../db/catalogueDb';
+import {
+  deleteMainDesign,
+  setMainDesignCoverVariant,
+  updateMainDesign,
+} from '../db/catalogueDb';
 import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import { formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
@@ -292,42 +297,87 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
             ) : (
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-0.5">
-                  {group.variants.map((v) => (
-                    <button
-                      key={v.id}
-                      type="button"
-                      onClick={() => onOpenVariant(v.id)}
-                      className="flex flex-col text-left rounded-md bg-white border border-[#E4E5EB] overflow-hidden hover:border-[#C7CAD4] active:scale-[0.985] transition-all"
-                    >
-                      <div className="aspect-[3/4] w-full bg-[#EFEFF3]">
-                        <BlobImage
-                          blob={v.coverPhoto?.blob}
-                          alt={`${group.mainDesignCode} ${v.designNumber} ${v.colorName}`}
-                          colorHex={v.colorHex}
-                          label={v.colorName}
-                          className="h-full w-full"
-                        />
-                      </div>
-                      <div className="px-2.5 py-2">
-                        <div className="flex items-center justify-between gap-1">
-                          <div className="font-mono text-[15px] font-bold text-[#14161A] tabular-nums">
-                            {v.designNumber}
-                          </div>
-                          {formatPrice(v.price ?? group.price) ? (
-                            <span className="font-mono text-xs font-bold text-[#1D2B4F] tabular-nums">
-                              {formatPrice(v.price ?? group.price)}
-                            </span>
+                  {(() => {
+                    const effectiveCoverId =
+                      group.coverVariantId &&
+                      group.variants.some((item) => item.id === group.coverVariantId)
+                        ? group.coverVariantId
+                        : (group.variants.find((item) => Boolean(item.coverPhoto?.blob))?.id ??
+                          group.variants[0]?.id);
+                    return group.variants.map((v) => {
+                      const isMainCover = v.id === effectiveCoverId;
+                      return (
+                        <div
+                          key={v.id}
+                          className="relative flex flex-col text-left rounded-md bg-white border border-[#E4E5EB] overflow-hidden hover:border-[#C7CAD4] transition-all"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onOpenVariant(v.id)}
+                            className="flex flex-col text-left w-full active:scale-[0.985] transition-transform"
+                          >
+                            <div className="aspect-[3/4] w-full bg-[#EFEFF3]">
+                              <BlobImage
+                                blob={v.coverPhoto?.blob}
+                                alt={`${group.mainDesignCode} ${v.designNumber} ${v.colorName}`}
+                                colorHex={v.colorHex}
+                                label={v.colorName}
+                                className="h-full w-full"
+                              />
+                            </div>
+                            <div className="px-2.5 py-2">
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="font-mono text-[15px] font-bold text-[#14161A] tabular-nums">
+                                  {v.designNumber}
+                                </div>
+                                {formatPrice(v.price ?? group.price) ? (
+                                  <span className="font-mono text-xs font-bold text-[#1D2B4F] tabular-nums">
+                                    {formatPrice(v.price ?? group.price)}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-1.5">
+                                <ColorDot hex={v.colorHex} size="sm" />
+                                <span className="text-xs font-medium text-[#555963] truncate">
+                                  {v.colorName}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+
+                          {group.variants.length > 1 ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isMainCover) return;
+                                void setMainDesignCoverVariant(group.id, v.id).then(() => {
+                                  onNotify(
+                                    `${v.designNumber} (${v.colorName}) set as ${group.mainDesignCode} cover.`,
+                                  );
+                                });
+                              }}
+                              aria-label={
+                                isMainCover
+                                  ? `${v.designNumber} is Main Design cover`
+                                  : `Set ${v.designNumber} as Main Design cover`
+                              }
+                              className={`absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-semibold backdrop-blur-xs transition-colors ${
+                                isMainCover
+                                  ? 'bg-[#1D2B4F]/90 text-white'
+                                  : 'bg-black/55 text-white hover:bg-[#1D2B4F]/90'
+                              }`}
+                            >
+                              <Star
+                                className={`h-3 w-3 ${isMainCover ? 'fill-[#FBBF24] text-[#FBBF24]' : ''}`}
+                              />
+                              <span>{isMainCover ? 'Cover' : 'Set Cover'}</span>
+                            </button>
                           ) : null}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5">
-                          <ColorDot hex={v.colorHex} size="sm" />
-                          <span className="text-xs font-medium text-[#555963] truncate">
-                            {v.colorName}
-                          </span>
-                        </div>
-                      </div>
-                    </button>
-                  ))}
+                      );
+                    });
+                  })()}
                 </div>
 
                 {/* Compact Number/Color Summary Table */}

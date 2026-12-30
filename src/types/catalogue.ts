@@ -19,6 +19,7 @@ export interface MainDesign {
   title: string;
   description: string;
   price?: number;
+  coverVariantId?: string;
   createdAt: string;
   updatedAt: string;
 }
