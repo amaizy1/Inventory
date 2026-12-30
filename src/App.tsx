@@ -900,7 +900,7 @@ export default function App() {
         onClose={() => goBackOrFallback({ shareVariantId: null })}
         onNotify={notify}
         onOpenOrderPreview={(orderUrl) => {
-          const hashIdx = orderUrl.indexOf('#order=');
+          const hashIdx = orderUrl.indexOf('#');
           if (hashIdx >= 0) {
             const parsed = readOrderLinkFromHash(orderUrl.slice(hashIdx));
             if (parsed) {

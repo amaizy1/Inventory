@@ -1,4 +1,5 @@
 import type { SellerSettings, VariantWithDetails } from '../types/catalogue';
+import { guessColorHex } from './colors';
 import { formatCurrencyPrice, formatWatermarkCode } from './imageUtils';
 
 export interface PublicOrderColorOption {
@@ -76,6 +77,41 @@ function base64UrlToUtf8(b64url: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+/**
+ * Encodes a text segment into a short, readable, WhatsApp-linkable token.
+ * Spaces become '+', '~' is replaced by '-' so the '~' field separator stays unambiguous.
+ */
+function encodeShortSeg(raw: string): string {
+  const cleaned = raw.trim().replace(/~/g, '-');
+  if (!cleaned) return '';
+  return encodeURIComponent(cleaned).replace(/%20/g, '+');
+}
+
+function decodeShortSeg(encoded: string): string {
+  if (!encoded) return '';
+  try {
+    return decodeURIComponent(encoded.replace(/\+/g, ' '));
+  } catch {
+    return encoded.replace(/\+/g, ' ');
+  }
+}
+
+function normalizeHex6(hex?: string): string {
+  if (!hex) return '';
+  const clean = hex.trim().replace(/^#/, '').toLowerCase();
+  if (/^[0-9a-f]{3}$/.test(clean)) {
+    return clean
+      .split('')
+      .map((ch) => ch + ch)
+      .join('');
+  }
+  return /^[0-9a-f]{6}$/.test(clean) ? clean : '';
+}
+
+function stripPrintPrefix(pn: string): string {
+  return pn.trim().replace(/^f-/i, '').toUpperCase();
+}
+
 export function buildPublicOrderPayload(
   variant: VariantWithDetails,
   siblingVariants: VariantWithDetails[],
@@ -129,8 +165,160 @@ export function buildPublicOrderPayload(
   return payload;
 }
 
+/**
+ * Legacy base64url JSON encoder (kept for compatibility).
+ */
 export function encodeOrderLinkPayload(payload: PublicOrderLinkPayload): string {
   return utf8ToBase64Url(JSON.stringify(payload));
+}
+
+/**
+ * Ultra-compact database-free URL encoder.
+ * Format: <pn>~<name>~<colors>~<price>~<sizes>~<wa>~<dn>~<bn>~<cu>
+ * Trailing empty fields are omitted so links stay very short & readable in WhatsApp.
+ */
+export function encodeShortOrderPayload(payload: PublicOrderLinkPayload): string {
+  const basePrice = payload.p && payload.p > 0 ? payload.p : undefined;
+  const basePn = formatDisplayPrintNumber(payload.pn);
+  const basePnStripped = stripPrintPrefix(basePn);
+
+  const colorTokens = payload.c.slice(0, 12).map((c) => {
+    const safeName = encodeShortSeg(c.n.replace(/[:,]/g, ' '));
+    const extras: string[] = [];
+
+    if (c.p && c.p > 0 && c.p !== basePrice) {
+      extras.push(`p${c.p}`);
+    }
+    const itemPnStripped = stripPrintPrefix(c.pn || basePn);
+    if (itemPnStripped && itemPnStripped !== basePnStripped) {
+      extras.push(`f${encodeShortSeg(itemPnStripped)}`);
+    }
+    const hex6 = normalizeHex6(c.h);
+    const guessed6 = normalizeHex6(guessColorHex(c.n) ?? undefined);
+    if (hex6 && hex6 !== '64748b' && hex6 !== guessed6) {
+      extras.push(`h${hex6}`);
+    }
+    return extras.length > 0 ? `${safeName}:${extras.join(':')}` : safeName;
+  });
+
+  const sizesToken = payload.s
+    .slice(0, 16)
+    .map((sz) => encodeShortSeg(sz.replace(/,/g, ' ')))
+    .filter(Boolean)
+    .join(',');
+
+  const waToken = (payload.wa || '').replace(/\D/g, '').slice(0, 15);
+  const dnClean = (payload.dn || '').trim();
+  const dnToken =
+    dnClean &&
+    dnClean.toLowerCase() !== payload.n.trim().toLowerCase() &&
+    dnClean.toLowerCase() !== basePn.toLowerCase()
+      ? encodeShortSeg(dnClean)
+      : '';
+  const bnToken = encodeShortSeg((payload.bn || '').slice(0, 40));
+  const cuRaw = (payload.cu || 'INR').trim().toUpperCase();
+  const cuToken = cuRaw && cuRaw !== 'INR' ? encodeShortSeg(cuRaw.slice(0, 5)) : '';
+
+  const segments = [
+    encodeShortSeg(basePn),
+    encodeShortSeg(payload.n.slice(0, 80)),
+    colorTokens.join(','),
+    basePrice ? String(basePrice) : '',
+    sizesToken,
+    waToken,
+    dnToken,
+    bnToken,
+    cuToken,
+  ];
+
+  while (segments.length > 1 && !segments[segments.length - 1]) {
+    segments.pop();
+  }
+  return segments.join('~');
+}
+
+export function decodeShortOrderPayload(encoded: string): PublicOrderLinkPayload | null {
+  try {
+    if (!encoded || encoded.length > 4000) return null;
+    const parts = encoded.split('~');
+    const rawPn = decodeShortSeg(parts[0] ?? '').trim();
+    const rawName = decodeShortSeg(parts[1] ?? '').trim();
+    if (!rawPn && !rawName) return null;
+
+    const pn = formatDisplayPrintNumber(rawPn || rawName);
+    const name = (rawName || pn).slice(0, 120);
+
+    const rawPrice = Number((parts[3] ?? '').trim());
+    const basePrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : undefined;
+
+    const rawSizes = (parts[4] ?? '').trim();
+    const sizes = rawSizes
+      ? rawSizes
+          .split(',')
+          .map((s) => decodeShortSeg(s).trim())
+          .filter(Boolean)
+          .slice(0, 20)
+      : [];
+
+    const wa = (parts[5] ?? '').replace(/\D/g, '').slice(0, 15) || undefined;
+    const dn = decodeShortSeg(parts[6] ?? '').trim().slice(0, 40) || undefined;
+    const bn = decodeShortSeg(parts[7] ?? '').trim().slice(0, 60) || undefined;
+    const cuRaw = decodeShortSeg(parts[8] ?? '').trim().toUpperCase();
+    const cu = cuRaw && cuRaw.length <= 6 ? cuRaw : 'INR';
+
+    const rawColors = (parts[2] ?? '').trim();
+    const colors: PublicOrderColorOption[] = rawColors
+      ? rawColors
+          .split(',')
+          .map((token) => {
+            const sub = token.split(':');
+            const cName = decodeShortSeg(sub[0] ?? '').trim().slice(0, 60);
+            if (!cName) return null;
+
+            let cPrice = basePrice;
+            let cPn = pn;
+            let cHex = guessColorHex(cName) ?? '#64748B';
+
+            for (let i = 1; i < sub.length; i++) {
+              const tag = sub[i];
+              if (!tag) continue;
+              if (tag.startsWith('p')) {
+                const parsed = Number(tag.slice(1));
+                if (Number.isFinite(parsed) && parsed > 0) cPrice = parsed;
+              } else if (tag.startsWith('f')) {
+                const code = decodeShortSeg(tag.slice(1)).trim();
+                if (code) cPn = formatDisplayPrintNumber(code);
+              } else if (tag.startsWith('h')) {
+                const hex = normalizeHex6(tag.slice(1));
+                if (hex) cHex = `#${hex}`;
+              }
+            }
+
+            const opt: PublicOrderColorOption = { n: cName, h: cHex, pn: cPn };
+            if (dn) opt.dn = dn;
+            if (cPrice) opt.p = cPrice;
+            return opt;
+          })
+          .filter((item): item is PublicOrderColorOption => item !== null)
+          .slice(0, 20)
+      : [];
+
+    return {
+      v: 1,
+      vid: '',
+      pn: pn.slice(0, 40),
+      dn,
+      n: name,
+      p: basePrice,
+      cu,
+      c: colors,
+      s: sizes,
+      bn,
+      wa,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function decodeOrderLinkPayload(encoded: string): PublicOrderLinkPayload | null {
@@ -177,16 +365,20 @@ export function decodeOrderLinkPayload(encoded: string): PublicOrderLinkPayload 
 }
 
 export function buildProductOrderUrl(payload: PublicOrderLinkPayload): string {
-  const encoded = encodeOrderLinkPayload(payload);
+  const encoded = encodeShortOrderPayload(payload);
   const base = `${window.location.origin}${window.location.pathname}`;
-  return `${base}#order=${encoded}`;
+  return `${base}#o=${encoded}`;
 }
 
 export function readOrderLinkFromHash(hash?: string): PublicOrderLinkPayload | null {
   const rawHash = (hash ?? window.location.hash ?? '').trim();
-  if (!rawHash.startsWith('#order=')) return null;
-  const encoded = rawHash.slice('#order='.length).trim();
-  return decodeOrderLinkPayload(encoded);
+  if (rawHash.startsWith('#o=')) {
+    return decodeShortOrderPayload(rawHash.slice('#o='.length).trim());
+  }
+  if (rawHash.startsWith('#order=')) {
+    return decodeOrderLinkPayload(rawHash.slice('#order='.length).trim());
+  }
+  return null;
 }
 
 export function buildSocialCaption(params: {

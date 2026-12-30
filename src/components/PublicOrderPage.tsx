@@ -66,6 +66,10 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
 
   // Optional local photo resolution (works when opened on seller's device or after customer attaches photo)
   const [localPhoto, setLocalPhoto] = useState<DesignPhoto | null>(null);
+  const [matchedVariantIds, setMatchedVariantIds] = useState<{
+    variantId: string;
+    mainDesignId: string;
+  } | null>(null);
   const [attachedPhotoFile, setAttachedPhotoFile] = useState<File | null>(null);
   const [attachedPreviewUrl, setAttachedPreviewUrl] = useState<string | null>(null);
   const [localSettings, setLocalSettings] = useState<SellerSettings | null>(null);
@@ -99,26 +103,59 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   // Attempt to load full original product photo from local IndexedDB when same device opens the link
   useEffect(() => {
     let cancelled = false;
-    const vid = activeColor.vid || payload.vid;
-    if (!vid) {
+    const directVid = activeColor.vid || payload.vid;
+    const targetPn = (activeColor.pn || payload.pn || '').trim().toLowerCase().replace(/^f-/, '');
+    if (!directVid && !targetPn) {
       setLocalPhoto(null);
+      setMatchedVariantIds(null);
       return;
     }
     void (async () => {
       try {
         if (!db.isOpen()) await db.open();
-        const photos = await db.photos.where('variantId').equals(vid).sortBy('sortOrder');
+        let resolvedVid = directVid;
+        let resolvedMainId = '';
+
+        if (!resolvedVid && targetPn) {
+          const allVars = await db.variants.toArray();
+          const match = allVars.find((v) => {
+            const sc = (v.shareCode || '').trim().toLowerCase().replace(/^f-/, '');
+            const dn = (v.designNumber || '').trim().toLowerCase().replace(/^f-/, '');
+            return sc === targetPn || dn === targetPn;
+          });
+          if (match) {
+            resolvedVid = match.id;
+            resolvedMainId = match.mainDesignId;
+          }
+        } else if (resolvedVid) {
+          const match = await db.variants.get(resolvedVid);
+          if (match) resolvedMainId = match.mainDesignId;
+        }
+
+        if (!resolvedVid) {
+          if (!cancelled) {
+            setLocalPhoto(null);
+            setMatchedVariantIds(null);
+          }
+          return;
+        }
+
+        const photos = await db.photos.where('variantId').equals(resolvedVid).sortBy('sortOrder');
         if (!cancelled) {
           setLocalPhoto(photos[0] ?? null);
+          setMatchedVariantIds({ variantId: resolvedVid, mainDesignId: resolvedMainId });
         }
       } catch {
-        if (!cancelled) setLocalPhoto(null);
+        if (!cancelled) {
+          setLocalPhoto(null);
+          setMatchedVariantIds(null);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeColor.vid, payload.vid]);
+  }, [activeColor.vid, payload.vid, activeColor.pn, payload.pn]);
 
   useEffect(() => {
     return () => {
@@ -285,10 +322,11 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
 
     // Save locally on seller's device if this variant exists locally
     try {
-      if (activeColor.vid || payload.vid) {
+      const resolvedVid = activeColor.vid || payload.vid || matchedVariantIds?.variantId || '';
+      if (resolvedVid) {
         await saveOrderRecord({
-          variantId: activeColor.vid || payload.vid,
-          mainDesignId: '',
+          variantId: resolvedVid,
+          mainDesignId: matchedVariantIds?.mainDesignId || '',
           designNumber: displayDesignNumber || displayPrintNumber,
           shareCode: displayPrintNumber,
           productName: payload.n,

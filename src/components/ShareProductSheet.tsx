@@ -59,6 +59,8 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
   const [captionEdited, setCaptionEdited] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showCustomShort, setShowCustomShort] = useState(false);
+  const [customShortUrl, setCustomShortUrl] = useState('');
 
   useEffect(() => {
     if (!open || !variant) return;
@@ -66,6 +68,8 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
     setCaptionEdited(false);
     setCopiedKey(null);
     setBusyAction(null);
+    setShowCustomShort(false);
+    setCustomShortUrl('');
 
     const existing = variant.shareCode?.trim() || '';
     if (/^f-\d{6,}$/i.test(existing)) {
@@ -105,7 +109,7 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
     };
   }, [activePhoto]);
 
-  const orderUrl = useMemo(() => {
+  const builtInOrderUrl = useMemo(() => {
     if (!variant) return '';
     const effectiveVariant: VariantWithDetails = resolvedShareCode
       ? { ...variant, shareCode: resolvedShareCode }
@@ -113,6 +117,10 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
     const payload = buildPublicOrderPayload(effectiveVariant, siblingVariants, sellerSettings);
     return buildProductOrderUrl(payload);
   }, [variant, siblingVariants, sellerSettings, resolvedShareCode]);
+
+  const trimmedCustomUrl = customShortUrl.trim();
+  const isCustomShortValid = /^https?:\/\/\S+$/i.test(trimmedCustomUrl);
+  const orderUrl = isCustomShortValid ? trimmedCustomUrl : builtInOrderUrl;
 
   const generatedCaption = useMemo(() => {
     if (!variant) return '';
@@ -490,13 +498,13 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
                 <Link2 className="h-4 w-4 text-[#1D2B4F]" />
                 <span>Unique Product Order Link</span>
               </h3>
-              <span className="text-[10px] font-semibold text-[#047857] bg-[#ECFDF5] px-2 py-0.5 rounded-md">
-                No Login Needed
+              <span className="text-[10px] font-semibold text-[#047857] bg-[#ECFDF5] px-2 py-0.5 rounded-md tabular-nums">
+                {isCustomShortValid ? 'Custom Short Link' : `Short Link · ${orderUrl.length} chars`}
               </span>
             </div>
             <p className="text-[11px] text-[#7F8594]">
-              Reusable database-free link containing only product details (zero customer personal
-              data). Opens the customer order form in any mobile browser.
+              Compact database-free link with only product details (zero customer data). Opens the
+              order form in any mobile browser.
             </p>
             <div className="rounded-xl bg-[#F8F8FA] border border-[#E4E5EB] px-3 py-2 text-[11px] font-mono text-[#3A3E47] break-all max-h-20 overflow-y-auto">
               {orderUrl}
@@ -514,9 +522,9 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
                 type="button"
                 onClick={() => {
                   if (onOpenOrderPreview) {
-                    onOpenOrderPreview(orderUrl);
+                    onOpenOrderPreview(builtInOrderUrl);
                   } else {
-                    openExternalLinkSafe(orderUrl);
+                    openExternalLinkSafe(builtInOrderUrl);
                   }
                 }}
                 className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4D7DF] bg-white px-3 text-xs font-bold text-[#14161A] hover:bg-[#F3F4F8]"
@@ -524,6 +532,48 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
                 <ExternalLink className="h-4 w-4 text-[#1D2B4F]" />
                 <span>Open Order Form</span>
               </button>
+            </div>
+            <div className="pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowCustomShort((v) => !v)}
+                className="text-[11px] font-semibold text-[#1D2B4F] hover:underline"
+              >
+                {showCustomShort
+                  ? 'Hide custom short link'
+                  : 'Use custom short link (Bitly / TinyURL)'}
+              </button>
+              {showCustomShort ? (
+                <div className="mt-2 space-y-1.5">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="url"
+                      value={customShortUrl}
+                      onChange={(e) => setCustomShortUrl(e.target.value)}
+                      placeholder="https://tinyurl.com/..."
+                      className="flex-1 min-h-[38px] rounded-lg border border-[#D4D7DF] bg-white px-2.5 text-xs font-mono text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+                    />
+                    {customShortUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => setCustomShortUrl('')}
+                        className="min-h-[38px] rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] px-2.5 text-[11px] font-semibold text-[#3A3E47]"
+                      >
+                        Clear
+                      </button>
+                    ) : null}
+                  </div>
+                  {trimmedCustomUrl && !isCustomShortValid ? (
+                    <p className="text-[11px] text-[#B91C1C]">
+                      Enter a valid link starting with https://
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-[#7F8594]">
+                      Optional: shorten the link manually and paste it here to update the caption.
+                    </p>
+                  )}
+                </div>
+              ) : null}
             </div>
           </section>
 
