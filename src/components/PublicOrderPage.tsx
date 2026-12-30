@@ -1,0 +1,868 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  ImagePlus,
+  MessageCircle,
+  Minus,
+  Pencil,
+  Plus,
+} from 'lucide-react';
+import { db, getSellerSettings, saveOrderRecord } from '../db/catalogueDb';
+import type { DesignPhoto, SellerSettings } from '../types/catalogue';
+import {
+  formatCurrencyPrice,
+  getOriginalPhotoBlob,
+  getPhotoBlob,
+  getShareReadyPhotoFile,
+} from '../utils/imageUtils';
+import {
+  copyTextSafe,
+  shareFullPhotoNative,
+  type PublicOrderLinkPayload,
+} from '../utils/shareUtils';
+import {
+  buildOrderWhatsAppMessage,
+  buildWhatsAppOrderUrl,
+  digitsOnly,
+  isValidMobileNumber,
+  isValidPinCode,
+  openExternalLinkSafe,
+} from '../utils/whatsapp';
+import { BlobImage } from './BlobImage';
+import { ColorDot } from './ColorDot';
+import { SIZE_PRESETS } from './ProductDetailsSection';
+
+interface PublicOrderPageProps {
+  payload: PublicOrderLinkPayload;
+  onExitToApp?: () => void;
+  canExitToApp?: boolean;
+}
+
+export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
+  payload,
+  onExitToApp,
+  canExitToApp = false,
+}) => {
+  const [selectedColorIdx, setSelectedColorIdx] = useState(0);
+  const [selectedSize, setSelectedSize] = useState(payload.s[0] || 'Free Size');
+  const [quantity, setQuantity] = useState(1);
+
+  // Customer fields (kept strictly in local state — never written to URL)
+  const [customerName, setCustomerName] = useState('');
+  const [mobileNumber, setMobileNumber] = useState('');
+  const [sameAsMobile, setSameAsMobile] = useState(true);
+  const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [houseFlatNumber, setHouseFlatNumber] = useState('');
+  const [areaLocality, setAreaLocality] = useState('');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
+  const [pinCode, setPinCode] = useState('');
+
+  // Optional local photo resolution (works when opened on seller's device or after customer attaches photo)
+  const [localPhoto, setLocalPhoto] = useState<DesignPhoto | null>(null);
+  const [attachedPhotoFile, setAttachedPhotoFile] = useState<File | null>(null);
+  const [attachedPreviewUrl, setAttachedPreviewUrl] = useState<string | null>(null);
+  const [localSettings, setLocalSettings] = useState<SellerSettings | null>(null);
+
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submittedMessage, setSubmittedMessage] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [sharingPhoto, setSharingPhoto] = useState(false);
+
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeColor = payload.c[selectedColorIdx] ?? {
+    n: 'Standard',
+    h: '#1D2B4F',
+    pn: payload.pn,
+    dn: payload.dn,
+    p: payload.p,
+    vid: payload.vid,
+  };
+
+  // Load local business settings if available on this device
+  useEffect(() => {
+    void getSellerSettings()
+      .then(setLocalSettings)
+      .catch(() => {
+        // External browser without IndexedDB data
+      });
+  }, []);
+
+  // Attempt to load full original product photo from local IndexedDB when same device opens the link
+  useEffect(() => {
+    let cancelled = false;
+    const vid = activeColor.vid || payload.vid;
+    if (!vid) {
+      setLocalPhoto(null);
+      return;
+    }
+    void (async () => {
+      try {
+        if (!db.isOpen()) await db.open();
+        const photos = await db.photos.where('variantId').equals(vid).sortBy('sortOrder');
+        if (!cancelled) {
+          setLocalPhoto(photos[0] ?? null);
+        }
+      } catch {
+        if (!cancelled) setLocalPhoto(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeColor.vid, payload.vid]);
+
+  useEffect(() => {
+    return () => {
+      if (attachedPreviewUrl) URL.revokeObjectURL(attachedPreviewUrl);
+    };
+  }, [attachedPreviewUrl]);
+
+  const localDisplayBlob = useMemo(() => {
+    if (!localPhoto) return null;
+    const orig = getOriginalPhotoBlob(localPhoto);
+    return orig?.blob ?? getPhotoBlob(localPhoto);
+  }, [localPhoto]);
+
+  const sizeOptions = payload.s.length > 0 ? payload.s : [...SIZE_PRESETS];
+  const currency = payload.cu || localSettings?.currency || 'INR';
+  const unitPrice = activeColor.p ?? payload.p ?? 0;
+  const safeQty = Math.max(1, Number.isFinite(quantity) ? Math.floor(quantity) : 1);
+  const totalAmount = unitPrice > 0 ? unitPrice * safeQty : 0;
+  const sellerWa = (payload.wa || localSettings?.whatsappNumber || '').trim();
+  const businessName = (payload.bn || localSettings?.businessName || 'Garment Store').trim();
+  const effectiveWa = sameAsMobile ? mobileNumber.trim() : whatsappNumber.trim();
+  const displayPrintNumber = activeColor.pn || payload.pn;
+  const displayDesignNumber = activeColor.dn || payload.dn;
+
+  const orderMessage = useMemo(
+    () =>
+      buildOrderWhatsAppMessage({
+        customerName,
+        mobileNumber,
+        whatsappNumber: effectiveWa,
+        houseFlatNumber,
+        areaLocality,
+        deliveryAddress,
+        city,
+        state: stateName,
+        pinCode,
+        printNumber: displayPrintNumber,
+        designNumber: displayDesignNumber,
+        productName: payload.n,
+        color: activeColor.n,
+        size: selectedSize,
+        quantity: safeQty,
+        unitPrice,
+        totalAmount,
+        currency,
+      }),
+    [
+      customerName,
+      mobileNumber,
+      effectiveWa,
+      houseFlatNumber,
+      areaLocality,
+      deliveryAddress,
+      city,
+      stateName,
+      pinCode,
+      displayPrintNumber,
+      displayDesignNumber,
+      payload.n,
+      activeColor.n,
+      selectedSize,
+      safeQty,
+      unitPrice,
+      totalAmount,
+      currency,
+    ],
+  );
+
+  const showNotice = (msg: string) => {
+    setStatusNotice(msg);
+    window.setTimeout(() => setStatusNotice((prev) => (prev === msg ? null : prev)), 3500);
+  };
+
+  const clearError = (field: string) => {
+    if (errors[field]) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
+  };
+
+  const validate = (): boolean => {
+    const next: Record<string, string> = {};
+    if (!customerName.trim()) next.customerName = 'Customer name is required.';
+    if (!mobileNumber.trim()) {
+      next.mobileNumber = 'Mobile number is required.';
+    } else if (!isValidMobileNumber(mobileNumber)) {
+      next.mobileNumber = 'Enter a valid 10-digit mobile number.';
+    }
+    if (!sameAsMobile && whatsappNumber.trim() && !isValidMobileNumber(whatsappNumber)) {
+      next.whatsappNumber = 'Enter a valid 10-digit WhatsApp number.';
+    }
+    if (!deliveryAddress.trim()) {
+      next.deliveryAddress = 'Full delivery address is required.';
+    }
+    if (!city.trim()) next.city = 'City is required.';
+    if (!stateName.trim()) next.state = 'State is required.';
+    if (!pinCode.trim()) {
+      next.pinCode = 'PIN code is required.';
+    } else if (!isValidPinCode(pinCode)) {
+      next.pinCode = 'Enter a valid 6-digit PIN code.';
+    }
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  };
+
+  const handleAttachPhoto = (file: File | undefined) => {
+    if (!file || !file.type.startsWith('image/')) return;
+    if (attachedPreviewUrl) URL.revokeObjectURL(attachedPreviewUrl);
+    setAttachedPhotoFile(file);
+    setAttachedPreviewUrl(URL.createObjectURL(file));
+    showNotice('Product photo attached at original quality.');
+  };
+
+  const getOrderPhotoFile = async (): Promise<File | null> => {
+    if (attachedPhotoFile) return attachedPhotoFile;
+    if (localPhoto) {
+      const prepared = await getShareReadyPhotoFile(
+        localPhoto,
+        displayPrintNumber,
+        `${displayPrintNumber}_${activeColor.n}`,
+        true,
+      );
+      return prepared?.file ?? null;
+    }
+    return null;
+  };
+
+  const handleSharePhotoToWhatsApp = async (messageText: string) => {
+    setSharingPhoto(true);
+    try {
+      const file = await getOrderPhotoFile();
+      if (!file) {
+        openExternalLinkSafe(buildWhatsAppOrderUrl(sellerWa, messageText));
+        return;
+      }
+      void copyTextSafe(messageText);
+      const res = await shareFullPhotoNative({
+        file,
+        title: `Order ${displayPrintNumber}`,
+        text: messageText,
+      });
+      if (res === 'shared') {
+        showNotice('Choose WhatsApp and press Send to deliver photo + order.');
+      } else if (res === 'unsupported' || res === 'shared_text' || res === 'failed') {
+        openExternalLinkSafe(buildWhatsAppOrderUrl(sellerWa, messageText));
+        showNotice('Opened WhatsApp text order. Attach the full product photo in chat.');
+      }
+    } finally {
+      setSharingPhoto(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validate()) {
+      showNotice('Please complete all required details correctly.');
+      return;
+    }
+
+    setSubmittedMessage(orderMessage);
+
+    // Save locally on seller's device if this variant exists locally
+    try {
+      if (activeColor.vid || payload.vid) {
+        await saveOrderRecord({
+          variantId: activeColor.vid || payload.vid,
+          mainDesignId: '',
+          designNumber: displayDesignNumber || displayPrintNumber,
+          shareCode: displayPrintNumber,
+          productName: payload.n,
+          color: activeColor.n,
+          size: selectedSize,
+          quantity: safeQty,
+          unitPrice,
+          totalAmount,
+          customerName: customerName.trim(),
+          mobileNumber: mobileNumber.trim(),
+          whatsappNumber: effectiveWa || mobileNumber.trim(),
+          deliveryAddress: deliveryAddress.trim(),
+          houseFlatNumber: houseFlatNumber.trim(),
+          areaLocality: areaLocality.trim(),
+          city: city.trim(),
+          state: stateName.trim(),
+          pinCode: digitsOnly(pinCode),
+          sellerWhatsappNumber: sellerWa,
+          messageText: orderMessage,
+        });
+      }
+    } catch {
+      // Public customer browsers without write access can still order on WhatsApp cleanly
+    }
+
+    const hasPhoto = Boolean(attachedPhotoFile || localPhoto);
+    if (hasPhoto) {
+      await handleSharePhotoToWhatsApp(orderMessage);
+    } else {
+      openExternalLinkSafe(buildWhatsAppOrderUrl(sellerWa, orderMessage));
+    }
+  };
+
+  const handleCopyMessage = async () => {
+    const ok = await copyTextSafe(submittedMessage ?? orderMessage);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+      showNotice('Order message copied.');
+    }
+  };
+
+  const whatsappUrl = buildWhatsAppOrderUrl(sellerWa, submittedMessage ?? orderMessage);
+  const hasAnyPhoto = Boolean(attachedPreviewUrl || localDisplayBlob);
+
+  return (
+    <div className="min-h-dvh bg-[#F4F5F8] text-[#14161A] pb-28">
+      {/* Header */}
+      <header className="sticky top-0 z-30 h-14 bg-white border-b border-[#E4E5EB] px-3 sm:px-5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {canExitToApp && onExitToApp ? (
+            <button
+              type="button"
+              onClick={onExitToApp}
+              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-[#F1F2F6] shrink-0"
+              aria-label="Back to Catalogue"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+          ) : null}
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-base font-bold text-[#14161A] truncate">
+              {businessName}
+            </h1>
+            <p className="text-[10px] font-medium text-[#7F8594] leading-none">
+              Direct WhatsApp Order Form
+            </p>
+          </div>
+        </div>
+        <span className="font-mono text-xs font-bold text-[#1D2B4F] bg-[#EEF2FF] px-2.5 py-1 rounded-lg tabular-nums shrink-0">
+          {displayPrintNumber}
+        </span>
+      </header>
+
+      <main className="mx-auto max-w-xl px-2.5 py-3.5 space-y-3">
+        {/* Full Product Photograph Section */}
+        <section className="rounded-2xl bg-white border border-[#E4E5EB] overflow-hidden">
+          {attachedPreviewUrl ? (
+            <div className="bg-[#F1F2F6] flex items-center justify-center">
+              <img
+                src={attachedPreviewUrl}
+                alt={payload.n}
+                className="w-full max-h-[480px] object-contain"
+              />
+            </div>
+          ) : localDisplayBlob ? (
+            <div className="bg-[#F1F2F6] flex items-center justify-center">
+              <BlobImage
+                blob={localDisplayBlob}
+                alt={payload.n}
+                colorHex={activeColor.h}
+                className="w-full flex items-center justify-center"
+                imgClassName="w-full max-h-[480px] object-contain"
+              />
+            </div>
+          ) : (
+            <div className="p-6 text-center space-y-3 bg-gradient-to-b from-[#F8F9FC] to-white">
+              <div
+                className="mx-auto h-16 w-16 rounded-2xl border border-black/10 shadow-xs"
+                style={{ backgroundColor: activeColor.h || '#1D2B4F' }}
+              />
+              <div>
+                <p className="font-mono text-sm font-bold text-[#1D2B4F]">
+                  Print No: {displayPrintNumber}
+                </p>
+                <p className="mt-1 text-xs text-[#555963] max-w-xs mx-auto">
+                  Refer to the full original product photo shared on WhatsApp / Social Media. You
+                  can also attach that photo below to forward it back with your order.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => photoInputRef.current?.click()}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#D4D7DF] bg-white px-3.5 text-xs font-semibold text-[#1D2B4F] hover:bg-[#F3F4F8]"
+              >
+                <ImagePlus className="h-4 w-4" />
+                <span>Attach Product Photo (Optional)</span>
+              </button>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  handleAttachPhoto(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          )}
+
+          <div className="p-4 space-y-1.5 border-t border-[#EFEFF4]">
+            <div className="flex items-start justify-between gap-3">
+              <h2 className="text-base sm:text-lg font-bold text-[#14161A] leading-snug">
+                {payload.n}
+              </h2>
+              {unitPrice > 0 ? (
+                <span className="text-xl font-bold text-[#14161A] tabular-nums shrink-0">
+                  {formatCurrencyPrice(unitPrice, currency)}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#555963]">
+              <span className="font-mono font-semibold text-[#1D2B4F]">
+                Print No: {displayPrintNumber}
+              </span>
+              {displayDesignNumber ? (
+                <span>Design No: {displayDesignNumber}</span>
+              ) : null}
+              <span className="inline-flex items-center gap-1">
+                <ColorDot hex={activeColor.h} size="sm" />
+                {activeColor.n}
+              </span>
+            </div>
+            {payload.d ? (
+              <p className="pt-1 text-xs leading-relaxed text-[#555963]">{payload.d}</p>
+            ) : null}
+          </div>
+        </section>
+
+        {submittedMessage ? (
+          /* Post-Submit Honest Awaiting Confirmation View */
+          <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="h-6 w-6 text-[#D97706] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-base font-bold text-[#14161A]">
+                  Ready to Send — Awaiting Confirmation
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[#555963]">
+                  Your order has <strong>not been delivered or confirmed yet</strong>. You must
+                  press <strong>Send</strong> manually inside WhatsApp.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#F8F8FA] border border-[#E4E5EB] p-3.5">
+              <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#14161A]">
+                {submittedMessage}
+              </pre>
+            </div>
+
+            <div className="space-y-2">
+              {hasAnyPhoto ? (
+                <button
+                  type="button"
+                  disabled={sharingPhoto}
+                  onClick={() => void handleSharePhotoToWhatsApp(submittedMessage)}
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-4 text-sm font-bold text-white hover:bg-[#15203B] disabled:opacity-60"
+                >
+                  <ImagePlus className="h-4.5 w-4.5" />
+                  <span>
+                    {sharingPhoto ? 'Preparing Photo...' : '1. Share Full Photo + Order Message'}
+                  </span>
+                </button>
+              ) : null}
+
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D]"
+              >
+                <MessageCircle className="h-5 w-5" />
+                <span>
+                  {hasAnyPhoto ? '2. Open WhatsApp Order Message' : 'Open WhatsApp to Send Order'}
+                </span>
+                <ExternalLink className="h-4 w-4 opacity-80" />
+              </a>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMessage()}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4D7DF] bg-white px-3 text-xs font-bold text-[#14161A]"
+                >
+                  {copied ? <Check className="h-4 w-4 text-[#16A34A]" /> : <Copy className="h-4 w-4" />}
+                  <span>{copied ? 'Copied' : 'Copy Message'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubmittedMessage(null)}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4D7DF] bg-white px-3 text-xs font-bold text-[#14161A]"
+                >
+                  <Pencil className="h-4 w-4" />
+                  <span>Edit Details</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <form id="public-order-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
+            {/* Color, Size & Quantity */}
+            <section className="rounded-2xl bg-white border border-[#E4E5EB] p-4 space-y-3.5">
+              <h3 className="text-sm font-bold text-[#14161A]">Select Options</h3>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-xl bg-[#F8F8FA] border border-[#EFEFF4] px-3 py-2">
+                  <div className="text-[#7F8594]">Print Number</div>
+                  <div className="font-mono font-bold text-[#14161A]">{displayPrintNumber}</div>
+                </div>
+                <div className="rounded-xl bg-[#F8F8FA] border border-[#EFEFF4] px-3 py-2">
+                  <div className="text-[#7F8594]">Product Price</div>
+                  <div className="font-bold text-[#14161A] tabular-nums">
+                    {unitPrice > 0 ? formatCurrencyPrice(unitPrice, currency) : 'On Request'}
+                  </div>
+                </div>
+              </div>
+
+              {payload.c.length > 0 ? (
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1.5">Color</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {payload.c.map((c, idx) => {
+                      const active = idx === selectedColorIdx;
+                      return (
+                        <button
+                          key={`${c.pn}-${c.n}-${idx}`}
+                          type="button"
+                          onClick={() => setSelectedColorIdx(idx)}
+                          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                            active
+                              ? 'border-[#1D2B4F] bg-[#1D2B4F] text-white'
+                              : 'border-[#D4D7DF] bg-white text-[#3A3E47]'
+                          }`}
+                        >
+                          <ColorDot hex={c.h} size="sm" />
+                          <span>{c.n}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              <div>
+                <label className="block text-xs font-semibold text-[#555963] mb-1.5">Size</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {sizeOptions.map((sz) => {
+                    const active = selectedSize === sz;
+                    return (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => setSelectedSize(sz)}
+                        className={`min-h-[36px] rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-[#1D2B4F] bg-[#1D2B4F] text-white'
+                            : 'border-[#D4D7DF] bg-white text-[#3A3E47]'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <label className="text-xs font-semibold text-[#555963]">Quantity</label>
+                <div className="inline-flex items-center rounded-xl border border-[#D4D7DF] bg-[#F8F8FA] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                    className="flex h-10 w-10 items-center justify-center text-[#14161A]"
+                    aria-label="Decrease quantity"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    inputMode="numeric"
+                    value={quantity}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      setQuantity(Number.isNaN(val) ? 1 : Math.max(1, Math.min(999, val)));
+                    }}
+                    className="w-12 h-10 bg-white text-center font-mono text-sm font-bold text-[#14161A] focus:outline-none tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setQuantity((q) => Math.min(999, q + 1))}
+                    className="flex h-10 w-10 items-center justify-center text-[#14161A]"
+                    aria-label="Increase quantity"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Customer Details */}
+            <section className="rounded-2xl bg-white border border-[#E4E5EB] p-4 space-y-3">
+              <h3 className="text-sm font-bold text-[#14161A]">Customer &amp; Delivery Address</h3>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#555963] mb-1">
+                  Customer Name <span className="text-[#B91C1C]">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => {
+                    setCustomerName(e.target.value);
+                    clearError('customerName');
+                  }}
+                  placeholder="Enter full name"
+                  className={`w-full min-h-[44px] rounded-xl border px-3 text-sm focus:outline-none ${
+                    errors.customerName ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                  }`}
+                />
+                {errors.customerName ? (
+                  <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[#B91C1C]">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    {errors.customerName}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    Mobile Number <span className="text-[#B91C1C]">*</span>
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    value={mobileNumber}
+                    onChange={(e) => {
+                      setMobileNumber(e.target.value);
+                      clearError('mobileNumber');
+                    }}
+                    placeholder="10-digit mobile number"
+                    className={`w-full min-h-[44px] rounded-xl border px-3 text-sm focus:outline-none ${
+                      errors.mobileNumber ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                    }`}
+                  />
+                  {errors.mobileNumber ? (
+                    <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[#B91C1C]">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      {errors.mobileNumber}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#555963]">WhatsApp Number</label>
+                    <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#555963]">
+                      <input
+                        type="checkbox"
+                        checked={sameAsMobile}
+                        onChange={(e) => setSameAsMobile(e.target.checked)}
+                      />
+                      Same
+                    </label>
+                  </div>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    disabled={sameAsMobile}
+                    value={sameAsMobile ? mobileNumber : whatsappNumber}
+                    onChange={(e) => {
+                      setWhatsappNumber(e.target.value);
+                      clearError('whatsappNumber');
+                    }}
+                    placeholder="10-digit WhatsApp"
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 text-sm disabled:bg-[#F3F4F8] disabled:text-[#7F8594] focus:outline-none focus:border-[#1D2B4F]"
+                  />
+                  {errors.whatsappNumber ? (
+                    <p className="mt-1 text-[11px] font-medium text-[#B91C1C]">
+                      {errors.whatsappNumber}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    House / Flat No.
+                  </label>
+                  <input
+                    type="text"
+                    value={houseFlatNumber}
+                    onChange={(e) => setHouseFlatNumber(e.target.value)}
+                    placeholder="e.g. A-102"
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 text-sm focus:outline-none focus:border-[#1D2B4F]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    Area / Locality
+                  </label>
+                  <input
+                    type="text"
+                    value={areaLocality}
+                    onChange={(e) => setAreaLocality(e.target.value)}
+                    placeholder="Area / Market"
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 text-sm focus:outline-none focus:border-[#1D2B4F]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#555963] mb-1">
+                  Full Delivery Address <span className="text-[#B91C1C]">*</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={deliveryAddress}
+                  onChange={(e) => {
+                    setDeliveryAddress(e.target.value);
+                    clearError('deliveryAddress');
+                  }}
+                  placeholder="Street, landmark, village/road details..."
+                  className={`w-full rounded-xl border px-3 py-2 text-sm resize-none focus:outline-none ${
+                    errors.deliveryAddress ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                  }`}
+                />
+                {errors.deliveryAddress ? (
+                  <p className="mt-1 text-[11px] font-medium text-[#B91C1C]">
+                    {errors.deliveryAddress}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    City <span className="text-[#B91C1C]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => {
+                      setCity(e.target.value);
+                      clearError('city');
+                    }}
+                    placeholder="City"
+                    className={`w-full min-h-[44px] rounded-xl border px-3 text-sm focus:outline-none ${
+                      errors.city ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                    }`}
+                  />
+                  {errors.city ? (
+                    <p className="mt-1 text-[11px] font-medium text-[#B91C1C]">{errors.city}</p>
+                  ) : null}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    State <span className="text-[#B91C1C]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={stateName}
+                    onChange={(e) => {
+                      setStateName(e.target.value);
+                      clearError('state');
+                    }}
+                    placeholder="State"
+                    className={`w-full min-h-[44px] rounded-xl border px-3 text-sm focus:outline-none ${
+                      errors.state ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                    }`}
+                  />
+                  {errors.state ? (
+                    <p className="mt-1 text-[11px] font-medium text-[#B91C1C]">{errors.state}</p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#555963] mb-1">
+                  PIN Code <span className="text-[#B91C1C]">*</span>
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pinCode}
+                  onChange={(e) => {
+                    setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    clearError('pinCode');
+                  }}
+                  placeholder="6-digit PIN code"
+                  className={`w-full min-h-[44px] rounded-xl border px-3 font-mono text-sm font-semibold focus:outline-none ${
+                    errors.pinCode ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                  }`}
+                />
+                {errors.pinCode ? (
+                  <p className="mt-1 text-[11px] font-medium text-[#B91C1C]">{errors.pinCode}</p>
+                ) : null}
+              </div>
+
+              <p className="text-[11px] text-[#7F8594]">
+                Privacy: Your personal address is never stored in any public URL — it is sent only
+                when you manually press Send in WhatsApp.
+              </p>
+            </section>
+          </form>
+        )}
+      </main>
+
+      {/* Sticky Bottom Action Bar */}
+      {!submittedMessage ? (
+        <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[#E4E5EB] bg-white px-3 sm:px-5 py-3 pb-safe shadow-[0_-4px_16px_rgba(20,22,26,0.06)]">
+          <div className="mx-auto max-w-xl flex items-center gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-[#7F8594]">Total Amount</div>
+              <div className="text-lg font-bold text-[#14161A] tabular-nums leading-tight">
+                {totalAmount > 0 ? formatCurrencyPrice(totalAmount, currency) : `Qty ${safeQty}`}
+              </div>
+            </div>
+            <button
+              type="submit"
+              form="public-order-form"
+              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] active:scale-[0.99] transition-all whitespace-nowrap"
+            >
+              <MessageCircle className="h-5 w-5 shrink-0" />
+              <span>ORDER NOW ON WHATSAPP</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {statusNotice ? (
+        <div
+          role="status"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] rounded-xl bg-[#14161A] px-4 py-2.5 text-xs font-medium text-white shadow-lg text-center"
+        >
+          {statusNotice}
+        </div>
+      ) : null}
+    </div>
+  );
+};

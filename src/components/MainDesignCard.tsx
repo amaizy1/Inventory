@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Layers, ShoppingBag } from 'lucide-react';
+import { Layers, Share2, ShoppingBag } from 'lucide-react';
 import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import { formatPrice } from '../utils/imageUtils';
@@ -11,6 +11,7 @@ interface MainDesignCardProps {
   onOpenGroup: () => void;
   onOpenVariant?: (variantId: string) => void;
   onBuyNow?: (variantId: string) => void;
+  onShareProduct?: (variantId: string) => void;
 }
 
 const MAX_VISIBLE_SWATCHES = 4;
@@ -20,6 +21,7 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
   lang,
   onOpenGroup,
   onBuyNow,
+  onShareProduct,
 }) => {
   const defaultVariant = useMemo(() => {
     if (group.coverVariantId) {
@@ -173,18 +175,36 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
           </span>
         </div>
 
-        {onBuyNow && activeVariant ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onBuyNow(activeVariant.id);
-            }}
-            className="mt-1.5 w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-2.5 text-xs font-bold text-white hover:bg-[#15803D] active:scale-[0.98] transition-all"
-          >
-            <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
-            <span>Buy Now</span>
-          </button>
+        {(onBuyNow || onShareProduct) && activeVariant ? (
+          <div className="mt-1.5 flex items-center gap-1.5">
+            {onBuyNow ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onBuyNow(activeVariant.id);
+                }}
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-2 text-xs font-bold text-white hover:bg-[#15803D] active:scale-[0.98] transition-all"
+              >
+                <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                <span>Buy Now</span>
+              </button>
+            ) : null}
+            {onShareProduct ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onShareProduct(activeVariant.id);
+                }}
+                aria-label="Share Product"
+                title="Share Product"
+                className="h-[36px] w-[36px] shrink-0 inline-flex items-center justify-center rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] text-[#1D2B4F] hover:bg-[#EEF2FF] active:scale-[0.98] transition-all"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>

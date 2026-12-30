@@ -89,6 +89,10 @@ export interface DesignPhoto {
   blob?: Blob;
   bytes?: ArrayBuffer;
   mimeType: string;
+  originalBytes?: ArrayBuffer;
+  originalMimeType?: string;
+  originalWidth?: number;
+  originalHeight?: number;
   fileName: string;
   sizeBytes: number;
   width: number;
@@ -160,12 +164,21 @@ export interface OrderRecord {
   updatedAt: string;
 }
 
+export interface SellerSettings {
+  whatsappNumber: string;
+  businessName: string;
+  currency: string;
+  defaultShareMessage: string;
+  includeDesignNoInShare: boolean;
+}
+
 export interface BackupPayload {
   format: 'garment-design-catalogue-backup';
   version: 1;
   exportedAt: string;
   categories?: string[];
   sellerWhatsapp?: string;
+  sellerSettings?: SellerSettings;
   orders?: OrderRecord[];
   mainDesigns: MainDesign[];
   variants: DesignVariant[];

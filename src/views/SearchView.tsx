@@ -19,6 +19,7 @@ interface SearchViewProps {
   onOpenVariant: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
   onBuyNow?: (variantId: string) => void;
+  onShareProduct?: (variantId: string) => void;
 }
 
 type SearchScope = 'all' | 'numbers' | 'main';
@@ -31,6 +32,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onOpenVariant,
   onOpenMainDesign,
   onBuyNow,
+  onShareProduct,
 }) => {
   const [query, setQuery] = useState('');
   const [colorFilter, setColorFilter] = useState('');
@@ -304,6 +306,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     onOpenGroup={() => onOpenMainDesign(group.id)}
                     onOpenVariant={onOpenVariant}
                     onBuyNow={onBuyNow}
+                    onShareProduct={onShareProduct}
                   />
                 ))}
               </div>
@@ -333,6 +336,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     variant={variant}
                     onClick={() => onOpenVariant(variant.id)}
                     onBuyNow={onBuyNow}
+                    onShareProduct={onShareProduct}
                   />
                 ))}
               </div>

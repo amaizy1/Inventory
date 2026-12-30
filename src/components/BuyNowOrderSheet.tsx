@@ -6,19 +6,29 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  ImagePlus,
   MessageCircle,
   Minus,
   Pencil,
   Plus,
 } from 'lucide-react';
 import {
+  ensureVariantShareCode,
   getSellerWhatsappNumber,
   saveOrderRecord,
   setSellerWhatsappNumber,
   updateOrderRecord,
 } from '../db/catalogueDb';
-import type { OrderRecord, VariantWithDetails } from '../types/catalogue';
-import { formatPrice } from '../utils/imageUtils';
+import type { OrderRecord, SellerSettings, VariantWithDetails } from '../types/catalogue';
+import {
+  formatCurrencyPrice,
+  getShareReadyPhotoFile,
+} from '../utils/imageUtils';
+import {
+  copyTextSafe,
+  formatDisplayPrintNumber,
+  shareFullPhotoNative,
+} from '../utils/shareUtils';
 import {
   buildOrderWhatsAppMessage,
   buildWhatsAppOrderUrl,
@@ -36,6 +46,7 @@ interface BuyNowOrderSheetProps {
   initialVariant: VariantWithDetails | null;
   siblingVariants: VariantWithDetails[];
   sellerWhatsapp: string;
+  sellerSettings?: SellerSettings;
   onSellerWhatsappChanged: (num: string) => void;
   onClose: () => void;
   onNotify: (message: string) => void;
@@ -47,6 +58,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
   initialVariant,
   siblingVariants,
   sellerWhatsapp,
+  sellerSettings,
   onSellerWhatsappChanged,
   onClose,
   onNotify,
@@ -66,6 +78,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
   const [quantity, setQuantity] = useState(1);
   const [selectedSize, setSelectedSize] = useState('');
   const [selectedColor, setSelectedColor] = useState('');
+  const [resolvedPrintNumber, setResolvedPrintNumber] = useState('');
 
   // Seller WA inline setup if not yet configured
   const [inlineSellerWa, setInlineSellerWa] = useState('');
@@ -73,6 +86,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [sharingPhoto, setSharingPhoto] = useState(false);
   const [savedOrder, setSavedOrder] = useState<OrderRecord | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
@@ -88,6 +102,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     setSavedOrder(null);
     setShowPreview(false);
     setInlineSellerWa(sellerWhatsapp);
+    setResolvedPrintNumber(formatDisplayPrintNumber(initialVariant.shareCode, initialVariant.designNumber));
     // Keep body scroll locked while sheet is open
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -120,12 +135,18 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
 
   if (!open || !activeVariant) return null;
 
+  const currency = sellerSettings?.currency || 'INR';
   const unitPrice = activeVariant.price ?? activeVariant.mainDesign.price ?? 0;
   const safeQty = Math.max(1, Number.isFinite(quantity) ? Math.floor(quantity) : 1);
   const totalAmount = unitPrice > 0 ? unitPrice * safeQty : 0;
   const productName = activeVariant.mainDesign.title?.trim() || activeVariant.mainDesign.mainDesignCode;
+  const printNumber = formatDisplayPrintNumber(
+    activeVariant.shareCode || resolvedPrintNumber,
+    activeVariant.designNumber,
+  );
   const effectiveWaNumber = sameAsMobile ? mobileNumber.trim() : whatsappNumber.trim();
-  const activeSellerNumber = sellerWhatsapp.trim();
+  const activeSellerNumber = (sellerSettings?.whatsappNumber || sellerWhatsapp).trim();
+  const fmtPrice = (val: number) => formatCurrencyPrice(val, currency);
 
   const messagePreview = buildOrderWhatsAppMessage({
     customerName,
@@ -137,13 +158,16 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     city,
     state: stateName,
     pinCode,
-    designNumber: activeVariant.designNumber,
+    printNumber,
+    designNumber:
+      sellerSettings?.includeDesignNoInShare !== false ? activeVariant.designNumber : undefined,
     productName: activeVariant.mainDesign.title?.trim() || undefined,
     color: selectedColor || activeVariant.colorName,
     size: selectedSize,
     quantity: safeQty,
     unitPrice,
     totalAmount,
+    currency,
   });
 
   const clearFieldError = (field: string) => {
@@ -206,6 +230,41 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     return Object.keys(next).length === 0;
   };
 
+  const handleSharePhotoWithOrder = async (targetOrderMessage: string, targetPrintNo: string) => {
+    const photo = activeVariant.coverPhoto;
+    if (!photo) {
+      openExternalLinkSafe(buildWhatsAppOrderUrl(activeSellerNumber, targetOrderMessage));
+      return;
+    }
+    setSharingPhoto(true);
+    try {
+      const prepared = await getShareReadyPhotoFile(
+        photo,
+        targetPrintNo,
+        `${targetPrintNo}_${selectedColor || activeVariant.colorName}`,
+        true,
+      );
+      if (!prepared) {
+        openExternalLinkSafe(buildWhatsAppOrderUrl(activeSellerNumber, targetOrderMessage));
+        return;
+      }
+      void copyTextSafe(targetOrderMessage);
+      const res = await shareFullPhotoNative({
+        file: prepared.file,
+        title: `Order ${targetPrintNo}`,
+        text: targetOrderMessage,
+      });
+      if (res === 'shared') {
+        onNotify('Choose WhatsApp and press Send to deliver full photo + order.');
+      } else if (res === 'unsupported' || res === 'shared_text' || res === 'failed') {
+        openExternalLinkSafe(buildWhatsAppOrderUrl(activeSellerNumber, targetOrderMessage));
+        onNotify('Opened WhatsApp text order. Attach the full product photo in chat.');
+      }
+    } finally {
+      setSharingPhoto(false);
+    }
+  };
+
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
@@ -216,11 +275,43 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
 
     setSubmitting(true);
     try {
+      let ensuredPrintNo = printNumber;
+      if (!activeVariant.shareCode || !/^f-\d{6,}$/i.test(activeVariant.shareCode.trim())) {
+        try {
+          ensuredPrintNo = formatDisplayPrintNumber(await ensureVariantShareCode(activeVariant.id));
+          setResolvedPrintNumber(ensuredPrintNo);
+        } catch {
+          // Keep existing printNumber
+        }
+      }
+
+      const finalMessage = buildOrderWhatsAppMessage({
+        customerName,
+        mobileNumber,
+        whatsappNumber: effectiveWaNumber,
+        houseFlatNumber,
+        areaLocality,
+        deliveryAddress,
+        city,
+        state: stateName,
+        pinCode,
+        printNumber: ensuredPrintNo,
+        designNumber:
+          sellerSettings?.includeDesignNoInShare !== false ? activeVariant.designNumber : undefined,
+        productName: activeVariant.mainDesign.title?.trim() || undefined,
+        color: selectedColor || activeVariant.colorName,
+        size: selectedSize,
+        quantity: safeQty,
+        unitPrice,
+        totalAmount,
+        currency,
+      });
+
       const payload = {
         variantId: activeVariant.id,
         mainDesignId: activeVariant.mainDesign.id,
         designNumber: activeVariant.designNumber,
-        shareCode: activeVariant.shareCode,
+        shareCode: ensuredPrintNo,
         productName,
         color: (selectedColor || activeVariant.colorName).trim(),
         size: selectedSize.trim() || 'Free Size',
@@ -237,7 +328,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
         state: stateName.trim(),
         pinCode: digitsOnly(pinCode),
         sellerWhatsappNumber: activeSellerNumber,
-        messageText: messagePreview,
+        messageText: finalMessage,
       };
 
       let record: OrderRecord;
@@ -259,9 +350,13 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
       setSavedOrder(record);
       onOrderSaved?.(record);
 
-      const waUrl = buildWhatsAppOrderUrl(activeSellerNumber, record.messageText);
-      openExternalLinkSafe(waUrl);
-      onNotify('Order saved locally (Pending seller confirmation).');
+      // Prefer sharing full original product photo + order message via native share sheet when available
+      if (activeVariant.coverPhoto) {
+        await handleSharePhotoWithOrder(record.messageText, ensuredPrintNo);
+      } else {
+        openExternalLinkSafe(buildWhatsAppOrderUrl(activeSellerNumber, record.messageText));
+      }
+      onNotify('Order saved locally (Awaiting Seller Confirmation).');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to save order.');
     } finally {
@@ -270,18 +365,15 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
   };
 
   const handleCopyMessage = (text: string) => {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).then(
-        () => {
-          setCopiedMsg(true);
-          window.setTimeout(() => setCopiedMsg(false), 1800);
-          onNotify('Order message copied.');
-        },
-        () => onNotify('Could not copy message.'),
-      );
-    } else {
-      onNotify('Copy not supported on this browser.');
-    }
+    void copyTextSafe(text).then((ok) => {
+      if (ok) {
+        setCopiedMsg(true);
+        window.setTimeout(() => setCopiedMsg(false), 1800);
+        onNotify('Order message copied.');
+      } else {
+        onNotify('Could not copy message.');
+      }
+    });
   };
 
   const whatsappUrl = buildWhatsAppOrderUrl(
@@ -354,12 +446,12 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
               <div className="pt-1 flex items-baseline justify-between gap-2">
                 <span className="text-xs font-medium text-[#7F8594] tabular-nums">
                   {unitPrice > 0
-                    ? `${formatPrice(unitPrice)} × ${safeQty}`
+                    ? `${fmtPrice(unitPrice)} × ${safeQty}`
                     : `Qty: ${safeQty} (Price on request)`}
                 </span>
                 {totalAmount > 0 ? (
                   <span className="text-base font-bold text-[#14161A] tabular-nums">
-                    {formatPrice(totalAmount)}
+                    {fmtPrice(totalAmount)}
                   </span>
                 ) : null}
               </div>
@@ -389,6 +481,27 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
               </div>
 
               <div className="space-y-2">
+                {activeVariant.coverPhoto ? (
+                  <button
+                    type="button"
+                    disabled={sharingPhoto}
+                    onClick={() =>
+                      void handleSharePhotoWithOrder(
+                        savedOrder.messageText,
+                        savedOrder.shareCode || printNumber,
+                      )
+                    }
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-4 text-sm font-bold text-white hover:bg-[#15203B] disabled:opacity-60 transition-colors"
+                  >
+                    <ImagePlus className="h-4.5 w-4.5" />
+                    <span>
+                      {sharingPhoto
+                        ? 'Preparing Full Photo...'
+                        : '1. Share Full Photo + Order Message'}
+                    </span>
+                  </button>
+                ) : null}
+
                 <a
                   href={whatsappUrl}
                   target="_blank"
@@ -396,7 +509,11 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
                   className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] transition-colors"
                 >
                   <MessageCircle className="h-5 w-5" />
-                  <span>Open WhatsApp to Send Order</span>
+                  <span>
+                    {activeVariant.coverPhoto
+                      ? '2. Open WhatsApp Order Message'
+                      : 'Open WhatsApp to Send Order'}
+                  </span>
                   <ExternalLink className="h-4 w-4 opacity-80" />
                 </a>
 
@@ -802,7 +919,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
                 >
                   <span>{showPreview ? 'Hide WhatsApp Message Preview' : 'Preview WhatsApp Message'}</span>
                   <span className="text-[11px] font-medium text-[#7F8594]">
-                    {totalAmount > 0 ? `Total: ${formatPrice(totalAmount)}` : ''}
+                    {totalAmount > 0 ? `Total: ${fmtPrice(totalAmount)}` : ''}
                   </span>
                 </button>
                 {showPreview ? (
@@ -811,7 +928,8 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
                   </pre>
                 ) : null}
                 <p className="text-[11px] text-[#7F8594]">
-                  Note: Order is saved as <strong>Pending Seller Confirmation</strong> until confirmed on WhatsApp.
+                  Note: Order stays <strong>Awaiting Confirmation</strong>. You must press Send
+                  manually in WhatsApp.
                 </p>
               </div>
             </form>
@@ -826,7 +944,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-[#7F8594]">Total Amount</div>
               <div className="text-lg font-bold text-[#14161A] tabular-nums leading-tight">
-                {totalAmount > 0 ? formatPrice(totalAmount) : `Qty ${safeQty}`}
+                {totalAmount > 0 ? fmtPrice(totalAmount) : `Qty ${safeQty}`}
               </div>
             </div>
             <button
@@ -836,7 +954,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
               className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] active:scale-[0.99] disabled:opacity-60 transition-all whitespace-nowrap"
             >
               <MessageCircle className="h-5 w-5 shrink-0" />
-              <span>{submitting ? 'Saving Order...' : 'ORDER ON WHATSAPP'}</span>
+              <span>{submitting ? 'Preparing...' : 'ORDER NOW ON WHATSAPP'}</span>
             </button>
           </div>
         </div>

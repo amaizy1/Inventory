@@ -16,10 +16,15 @@ import {
 import {
   clearAllCatalogueData,
   getLastBackupAt,
+  saveSellerSettings,
   setLanguagePreference,
-  setSellerWhatsappNumber,
 } from '../db/catalogueDb';
-import type { LanguageMode, OrderRecord, VariantWithDetails } from '../types/catalogue';
+import type {
+  LanguageMode,
+  OrderRecord,
+  SellerSettings,
+  VariantWithDetails,
+} from '../types/catalogue';
 import {
   canShareBackupFiles,
   exportJsonBackup,
@@ -29,7 +34,7 @@ import {
   type ParsedBackup,
 } from '../utils/backup';
 import { t } from '../utils/i18n';
-import { formatBytes, formatShortDate } from '../utils/imageUtils';
+import { CURRENCY_OPTIONS, formatBytes, formatShortDate } from '../utils/imageUtils';
 import { digitsOnly, isValidMobileNumber } from '../utils/whatsapp';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -44,7 +49,9 @@ interface SettingsViewProps {
   orders: OrderRecord[];
   variantById: Map<string, VariantWithDetails>;
   sellerWhatsapp: string;
+  sellerSettings: SellerSettings;
   onSellerWhatsappChange: (num: string) => void;
+  onSellerSettingsChange: (next: SellerSettings) => void;
   lang: LanguageMode;
   onChangeLang: (lang: LanguageMode) => void;
   onNotify: (message: string) => void;
@@ -59,7 +66,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   orders,
   variantById,
   sellerWhatsapp,
+  sellerSettings,
   onSellerWhatsappChange,
+  onSellerSettingsChange,
   lang,
   onChangeLang,
   onNotify,
@@ -75,15 +84,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pendingRestore, setPendingRestore] = useState<ParsedBackup | null>(null);
   const [pendingFileName, setPendingFileName] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
-  const [waInput, setWaInput] = useState(sellerWhatsapp);
+  const [waInput, setWaInput] = useState(sellerSettings.whatsappNumber || sellerWhatsapp);
+  const [businessNameInput, setBusinessNameInput] = useState(sellerSettings.businessName);
+  const [currencyInput, setCurrencyInput] = useState(sellerSettings.currency || 'INR');
+  const [defaultMsgInput, setDefaultMsgInput] = useState(sellerSettings.defaultShareMessage);
+  const [includeDesignNo, setIncludeDesignNo] = useState(sellerSettings.includeDesignNoInShare);
   const [waError, setWaError] = useState<string | null>(null);
   const [savingWa, setSavingWa] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setWaInput(sellerWhatsapp);
-  }, [sellerWhatsapp]);
+    setWaInput(sellerSettings.whatsappNumber || sellerWhatsapp);
+    setBusinessNameInput(sellerSettings.businessName);
+    setCurrencyInput(sellerSettings.currency || 'INR');
+    setDefaultMsgInput(sellerSettings.defaultShareMessage);
+    setIncludeDesignNo(sellerSettings.includeDesignNoInShare);
+  }, [sellerSettings, sellerWhatsapp]);
 
   useEffect(() => {
     const loadMeta = async () => {
@@ -200,25 +217,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onNotify('All catalogue data cleared from this device.');
   };
 
-  const handleSaveWhatsapp = async (e: React.FormEvent) => {
+  const handleSaveSellerSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = digitsOnly(waInput);
-    if (!cleaned) {
-      setWaError('Enter a 10-digit WhatsApp number (with or without country code).');
-      return;
-    }
-    if (!isValidMobileNumber(cleaned)) {
+    if (cleaned && !isValidMobileNumber(cleaned)) {
       setWaError('Enter a valid 10-digit mobile number (e.g. 9876543210).');
       return;
     }
     setSavingWa(true);
     setWaError(null);
     try {
-      await setSellerWhatsappNumber(cleaned);
+      const next: SellerSettings = {
+        whatsappNumber: cleaned,
+        businessName: businessNameInput.trim(),
+        currency: currencyInput || 'INR',
+        defaultShareMessage: defaultMsgInput.trim(),
+        includeDesignNoInShare: includeDesignNo,
+      };
+      await saveSellerSettings(next);
+      onSellerSettingsChange(next);
       onSellerWhatsappChange(cleaned);
-      onNotify('Seller WhatsApp number saved.');
+      onNotify('Seller & sharing settings saved.');
     } catch (err) {
-      setWaError(err instanceof Error ? err.message : 'Unable to save WhatsApp number.');
+      setWaError(err instanceof Error ? err.message : 'Unable to save settings.');
     } finally {
       setSavingWa(false);
     }
@@ -238,21 +259,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       ) : null}
 
-      {/* Seller WhatsApp Number for Buy Now Orders */}
-      <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-3.5">
+      {/* Seller & Sharing Settings */}
+      <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-4">
         <div>
           <h2 className="text-sm font-bold text-[#14161A] flex items-center gap-2">
             <MessageCircle className="h-4 w-4 text-[#16A34A]" />
-            <span>Seller WhatsApp Number</span>
+            <span>Seller &amp; Sharing Settings</span>
           </h2>
           <p className="mt-1 text-xs text-[#7F8594]">
-            Customer Buy Now orders will open WhatsApp addressed to this number. Include country
-            code or enter a 10-digit Indian number.
+            Configure your business WhatsApp number, store name, currency, and default caption used
+            for social sharing and direct customer orders.
           </p>
         </div>
 
-        <form onSubmit={(e) => void handleSaveWhatsapp(e)} className="space-y-2.5">
-          <div className="flex gap-2">
+        <form onSubmit={(e) => void handleSaveSellerSettings(e)} className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-[#555963] mb-1">
+              Business WhatsApp Number
+            </label>
             <input
               type="tel"
               inputMode="tel"
@@ -262,29 +286,93 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setWaError(null);
               }}
               placeholder="e.g. 9876543210 or 919876543210"
-              className="flex-1 min-h-[46px] rounded-xl border border-[#D4D7DF] px-3.5 font-mono text-sm font-semibold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#8A8F9B] focus:border-[#16A34A] focus:outline-none focus:ring-2 focus:ring-[#16A34A]/15"
+              className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3.5 font-mono text-sm font-semibold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#8A8F9B] focus:border-[#16A34A] focus:outline-none focus:ring-2 focus:ring-[#16A34A]/15"
             />
-            <button
-              type="submit"
-              disabled={savingWa}
-              className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#16A34A] px-4 text-sm font-semibold text-white hover:bg-[#15803D] disabled:opacity-50 transition-colors"
-            >
-              <Check className="h-4 w-4" />
-              <span>Save</span>
-            </button>
+            {waError ? (
+              <p className="mt-1 text-xs font-medium text-[#B91C1C]">{waError}</p>
+            ) : sellerWhatsapp ? (
+              <p className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-[#047857]">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Active: +{sellerWhatsapp.length === 10 ? `91 ${sellerWhatsapp}` : sellerWhatsapp}
+                </span>
+              </p>
+            ) : (
+              <p className="mt-1 text-[11px] text-[#B45309]">
+                Not configured yet. Add your WhatsApp number to receive direct orders.
+              </p>
+            )}
           </div>
-          {waError ? (
-            <p className="text-xs font-medium text-[#B91C1C]">{waError}</p>
-          ) : sellerWhatsapp ? (
-            <p className="flex items-center gap-1.5 text-xs font-medium text-[#047857]">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>Configured: +{sellerWhatsapp.length === 10 ? `91 ${sellerWhatsapp}` : sellerWhatsapp}</span>
-            </p>
-          ) : (
-            <p className="text-xs text-[#B45309]">
-              Not configured yet. Set this number before sharing orders on WhatsApp.
-            </p>
-          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-[#555963] mb-1">
+                Business Name
+              </label>
+              <input
+                type="text"
+                value={businessNameInput}
+                onChange={(e) => setBusinessNameInput(e.target.value)}
+                placeholder="e.g. Royal Ethnic Studio"
+                className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 text-sm text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#555963] mb-1">
+                Currency
+              </label>
+              <select
+                value={currencyInput}
+                onChange={(e) => setCurrencyInput(e.target.value)}
+                className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] bg-white px-3 text-sm font-semibold text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+              >
+                {CURRENCY_OPTIONS.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#555963] mb-1">
+              Default Product Sharing Message
+            </label>
+            <textarea
+              rows={2}
+              value={defaultMsgInput}
+              onChange={(e) => setDefaultMsgInput(e.target.value)}
+              placeholder="e.g. Order directly on WhatsApp! Fast dispatch & best quality."
+              className="w-full rounded-xl border border-[#D4D7DF] px-3 py-2 text-sm text-[#14161A] focus:border-[#1D2B4F] focus:outline-none resize-none"
+            />
+          </div>
+
+          <label className="flex items-center justify-between gap-3 rounded-xl bg-[#F8F8FA] border border-[#E4E5EB] px-3 py-2.5 cursor-pointer">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#14161A]">
+                Include Internal Design Number in Shared Captions &amp; Links
+              </div>
+              <div className="text-[11px] text-[#7F8594]">
+                Turn off to show only the unique Print Number (F-XXXXXX) publicly.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={includeDesignNo}
+              onChange={(e) => setIncludeDesignNo(e.target.checked)}
+              className="h-4 w-4 accent-[#1D2B4F] shrink-0"
+            />
+          </label>
+
+          <button
+            type="submit"
+            disabled={savingWa}
+            className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] disabled:opacity-50 transition-colors"
+          >
+            <Check className="h-4 w-4" />
+            <span>{savingWa ? 'Saving...' : 'Save Seller & Sharing Settings'}</span>
+          </button>
         </form>
       </section>
 

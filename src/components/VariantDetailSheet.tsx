@@ -50,6 +50,7 @@ interface VariantDetailSheetProps {
   onOpenMainDesign: (mainDesignId: string) => void;
   onAddColorToMain?: (mainDesignId: string) => void;
   onBuyNow?: (variantId: string) => void;
+  onShareProduct?: (variantId: string) => void;
   onNotify: (message: string) => void;
   lightboxOpen?: boolean;
   onLightboxOpenChange?: (open: boolean) => void;
@@ -64,6 +65,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
   onOpenMainDesign,
   onAddColorToMain,
   onBuyNow,
+  onShareProduct,
   onNotify,
   lightboxOpen: controlledLightboxOpen,
   onLightboxOpenChange,
@@ -325,6 +327,10 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (onShareProduct) {
+                      onShareProduct(variant.id);
+                      return;
+                    }
                     void (async () => {
                       const rawCode =
                         variant.shareCode && /^f-\d{6,}$/i.test(variant.shareCode.trim())
@@ -354,7 +360,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1D2B4F] px-4 text-xs font-semibold text-white hover:bg-[#15203B] transition-colors"
                 >
                   <Share2 className="h-4 w-4" />
-                  <span>Share</span>
+                  <span>Share Product</span>
                 </button>
               ) : null}
 
@@ -763,14 +769,26 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                   : ''}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onBuyNow(variant.id)}
-              className="inline-flex min-h-[48px] flex-1 max-w-[260px] items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-5 text-sm sm:text-base font-bold text-white hover:bg-[#15803D] active:scale-[0.985] transition-all shadow-xs"
-            >
-              <ShoppingBag className="h-4.5 w-4.5 shrink-0" />
-              <span>Buy Now</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0 flex-1 max-w-[290px] justify-end">
+              {onShareProduct ? (
+                <button
+                  type="button"
+                  onClick={() => onShareProduct(variant.id)}
+                  aria-label="Share Product"
+                  className="inline-flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border border-[#D4D7DF] bg-[#F8F8FA] text-[#1D2B4F] hover:bg-[#EEF2FF] active:scale-[0.985] transition-all"
+                >
+                  <Share2 className="h-5 w-5" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => onBuyNow(variant.id)}
+                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-5 text-sm sm:text-base font-bold text-white hover:bg-[#15803D] active:scale-[0.985] transition-all shadow-xs"
+              >
+                <ShoppingBag className="h-4.5 w-4.5 shrink-0" />
+                <span>Buy Now</span>
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

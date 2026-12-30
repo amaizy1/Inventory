@@ -8,6 +8,7 @@ import type {
   MainDesign,
   OrderRecord,
   OrderStatus,
+  SellerSettings,
 } from '../types/catalogue';
 import {
   compressImageFile,
@@ -181,15 +182,33 @@ async function resolveVariantPhotos(
   shareCode: string,
   baseTs: number,
 ): Promise<DesignPhoto[]> {
-  let items: ReadyPhotoInput[];
+  let items: (ReadyPhotoInput & { originalBytes?: ArrayBuffer; originalMimeType?: string })[];
   if (vInput.readyPhotos && vInput.readyPhotos.length > 0) {
-    items = vInput.readyPhotos;
+    items = vInput.readyPhotos.map((rp) => ({
+      ...rp,
+      originalBytes: rp.compressed.bytes,
+      originalMimeType: rp.compressed.mimeType,
+    }));
   } else {
     items = await Promise.all(
-      vInput.files.map(async (file, idx) => ({
-        fileName: file.name || `${vInput.designNumber.trim()}_${idx + 1}.jpg`,
-        compressed: await compressImageFile(file),
-      })),
+      vInput.files.map(async (file, idx) => {
+        let originalBytes: ArrayBuffer | undefined;
+        let originalMimeType: string | undefined;
+        try {
+          if (file.size > 0 && file.size <= 15 * 1024 * 1024) {
+            originalBytes = await file.arrayBuffer();
+            originalMimeType = file.type || 'image/jpeg';
+          }
+        } catch {
+          // Ignore if browser refuses raw buffer read
+        }
+        return {
+          fileName: file.name || `${vInput.designNumber.trim()}_${idx + 1}.jpg`,
+          compressed: await compressImageFile(file),
+          originalBytes,
+          originalMimeType,
+        };
+      }),
     );
   }
 
@@ -203,12 +222,16 @@ async function resolveVariantPhotos(
           fileName: item.fileName,
           compressed: stamped,
           watermarkedCode: formattedCode,
+          originalBytes: item.originalBytes,
+          originalMimeType: item.originalMimeType,
         };
       } catch {
         return {
           fileName: item.fileName,
           compressed: item.compressed,
           watermarkedCode: undefined,
+          originalBytes: item.originalBytes,
+          originalMimeType: item.originalMimeType,
         };
       }
     }),
@@ -220,6 +243,8 @@ async function resolveVariantPhotos(
     mainDesignId,
     bytes: item.compressed.bytes,
     mimeType: item.compressed.mimeType,
+    originalBytes: item.originalBytes,
+    originalMimeType: item.originalMimeType,
     fileName: item.fileName || `${formattedCode || designNumber}_${pIdx + 1}.jpg`,
     sizeBytes: item.compressed.sizeBytes,
     width: item.compressed.width,
@@ -520,24 +545,50 @@ export async function addPhotosToVariant(variantId: string, files: File[]): Prom
 
   const compressedList = await Promise.all(
     files.map(async (file, i) => {
+      let originalBytes: ArrayBuffer | undefined;
+      let originalMimeType: string | undefined;
+      try {
+        if (file.size > 0 && file.size <= 15 * 1024 * 1024) {
+          originalBytes = await file.arrayBuffer();
+          originalMimeType = file.type || 'image/jpeg';
+        }
+      } catch {
+        // Ignore raw read failure
+      }
       const base = await compressImageFile(file);
       try {
         const stamped = await stampDesignNumberOnImage(base, shareCode);
-        return { file, compressed: stamped, watermarkedCode: shareCode, idx: i };
+        return {
+          file,
+          compressed: stamped,
+          watermarkedCode: shareCode,
+          originalBytes,
+          originalMimeType,
+          idx: i,
+        };
       } catch {
-        return { file, compressed: base, watermarkedCode: undefined, idx: i };
+        return {
+          file,
+          compressed: base,
+          watermarkedCode: undefined,
+          originalBytes,
+          originalMimeType,
+          idx: i,
+        };
       }
     }),
   );
 
   const nowMs = Date.now();
   const newPhotos: DesignPhoto[] = compressedList.map(
-    ({ file, compressed, watermarkedCode, idx }) => ({
+    ({ file, compressed, watermarkedCode, originalBytes, originalMimeType, idx }) => ({
       id: createId(),
       variantId,
       mainDesignId: variant.mainDesignId,
       bytes: compressed.bytes,
       mimeType: compressed.mimeType,
+      originalBytes,
+      originalMimeType,
       fileName: file.name || `${shareCode}_${maxOrder + idx + 2}.jpg`,
       sizeBytes: compressed.sizeBytes,
       width: compressed.width,
@@ -663,17 +714,65 @@ export async function saveCustomCategories(categories: string[]): Promise<void> 
   await db.meta.put({ key: 'custom_categories_v1', value: JSON.stringify(unique) });
 }
 
-export async function getSellerWhatsappNumber(): Promise<string> {
+export const DEFAULT_SELLER_SETTINGS: SellerSettings = {
+  whatsappNumber: '',
+  businessName: '',
+  currency: 'INR',
+  defaultShareMessage: 'Order directly on WhatsApp! Fast dispatch & best quality.',
+  includeDesignNoInShare: true,
+};
+
+export async function getSellerSettings(): Promise<SellerSettings> {
   try {
-    const entry = await db.meta.get('seller_whatsapp_v1');
-    return entry?.value ?? '';
+    const [rawSettings, legacyWa] = await Promise.all([
+      db.meta.get('seller_settings_v1'),
+      db.meta.get('seller_whatsapp_v1'),
+    ]);
+    if (rawSettings?.value) {
+      const parsed = JSON.parse(rawSettings.value) as Partial<SellerSettings>;
+      return {
+        whatsappNumber: typeof parsed.whatsappNumber === 'string' ? parsed.whatsappNumber : (legacyWa?.value ?? ''),
+        businessName: typeof parsed.businessName === 'string' ? parsed.businessName : '',
+        currency: typeof parsed.currency === 'string' && parsed.currency ? parsed.currency.toUpperCase() : 'INR',
+        defaultShareMessage:
+          typeof parsed.defaultShareMessage === 'string'
+            ? parsed.defaultShareMessage
+            : DEFAULT_SELLER_SETTINGS.defaultShareMessage,
+        includeDesignNoInShare:
+          typeof parsed.includeDesignNoInShare === 'boolean' ? parsed.includeDesignNoInShare : true,
+      };
+    }
+    return {
+      ...DEFAULT_SELLER_SETTINGS,
+      whatsappNumber: legacyWa?.value ?? '',
+    };
   } catch {
-    return '';
+    return { ...DEFAULT_SELLER_SETTINGS };
   }
 }
 
+export async function saveSellerSettings(settings: SellerSettings): Promise<void> {
+  const clean: SellerSettings = {
+    whatsappNumber: settings.whatsappNumber.trim(),
+    businessName: settings.businessName.trim(),
+    currency: (settings.currency || 'INR').toUpperCase(),
+    defaultShareMessage: settings.defaultShareMessage.trim(),
+    includeDesignNoInShare: Boolean(settings.includeDesignNoInShare),
+  };
+  await db.transaction('rw', db.meta, async () => {
+    await db.meta.put({ key: 'seller_settings_v1', value: JSON.stringify(clean) });
+    await db.meta.put({ key: 'seller_whatsapp_v1', value: clean.whatsappNumber });
+  });
+}
+
+export async function getSellerWhatsappNumber(): Promise<string> {
+  const settings = await getSellerSettings();
+  return settings.whatsappNumber;
+}
+
 export async function setSellerWhatsappNumber(rawNumber: string): Promise<void> {
-  await db.meta.put({ key: 'seller_whatsapp_v1', value: rawNumber.trim() });
+  const current = await getSellerSettings();
+  await saveSellerSettings({ ...current, whatsappNumber: rawNumber.trim() });
 }
 
 export async function saveOrderRecord(order: Omit<OrderRecord, 'id' | 'createdAt' | 'updatedAt' | 'status'>): Promise<OrderRecord> {

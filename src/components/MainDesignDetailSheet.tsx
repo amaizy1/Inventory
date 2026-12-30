@@ -5,6 +5,7 @@ import {
   Check,
   Pencil,
   Plus,
+  Share2,
   ShoppingBag,
   Star,
   Trash2,
@@ -35,6 +36,7 @@ interface MainDesignDetailSheetProps {
   onOpenVariant: (variantId: string) => void;
   onAddColorToThis: (mainDesignId: string) => void;
   onBuyNow?: (variantId: string) => void;
+  onShareProduct?: (variantId: string) => void;
   onNotify: (message: string) => void;
 }
 
@@ -46,6 +48,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   onOpenVariant,
   onAddColorToThis,
   onBuyNow,
+  onShareProduct,
   onNotify,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -505,14 +508,26 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                       {group.variants.length === 1 ? 'color' : 'colors'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onBuyNow(coverVariant.id)}
-                    className="inline-flex min-h-[48px] flex-1 max-w-[260px] items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-5 text-sm sm:text-base font-bold text-white hover:bg-[#15803D] active:scale-[0.985] transition-all shadow-xs"
-                  >
-                    <ShoppingBag className="h-4.5 w-4.5 shrink-0" />
-                    <span>Buy Now</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0 flex-1 max-w-[290px] justify-end">
+                    {onShareProduct ? (
+                      <button
+                        type="button"
+                        onClick={() => onShareProduct(coverVariant.id)}
+                        aria-label="Share Product"
+                        className="inline-flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border border-[#D4D7DF] bg-[#F8F8FA] text-[#1D2B4F] hover:bg-[#EEF2FF] active:scale-[0.985] transition-all"
+                      >
+                        <Share2 className="h-5 w-5" />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onBuyNow(coverVariant.id)}
+                      className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-5 text-sm sm:text-base font-bold text-white hover:bg-[#15803D] active:scale-[0.985] transition-all shadow-xs"
+                    >
+                      <ShoppingBag className="h-4.5 w-4.5 shrink-0" />
+                      <span>Buy Now</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );

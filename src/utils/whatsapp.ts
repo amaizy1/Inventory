@@ -1,4 +1,4 @@
-import { formatPrice } from './imageUtils';
+import { formatCurrencyPrice } from './imageUtils';
 
 export function digitsOnly(value: string): string {
   return value.replace(/\D/g, '');
@@ -58,13 +58,15 @@ export interface OrderMessageInput {
   city: string;
   state: string;
   pinCode: string;
-  designNumber: string;
+  designNumber?: string;
+  printNumber: string;
   productName?: string;
   color: string;
   size: string;
   quantity: number;
   unitPrice: number;
   totalAmount: number;
+  currency?: string;
 }
 
 export function buildOrderWhatsAppMessage(input: OrderMessageInput): string {
@@ -73,42 +75,56 @@ export function buildOrderWhatsAppMessage(input: OrderMessageInput): string {
     areaLocality: input.areaLocality,
     deliveryAddress: input.deliveryAddress,
   });
-  const priceLabel = input.unitPrice > 0 ? (formatPrice(input.unitPrice) ?? `₹${input.unitPrice}`) : 'On Request';
-  const totalLabel = input.totalAmount > 0 ? (formatPrice(input.totalAmount) ?? `₹${input.totalAmount}`) : 'On Request';
+  const currency = input.currency || 'INR';
+  const priceLabel =
+    input.unitPrice > 0
+      ? (formatCurrencyPrice(input.unitPrice, currency) ?? `${input.unitPrice}`)
+      : 'On Request';
+  const totalLabel =
+    input.totalAmount > 0
+      ? (formatCurrencyPrice(input.totalAmount, currency) ?? `${input.totalAmount}`)
+      : 'On Request';
+  const waDisplay = input.whatsappNumber?.trim() || input.mobileNumber.trim();
+  const printNo = input.printNumber.trim() || 'N/A';
 
   const lines: string[] = [
-    'NEW PRODUCT ORDER',
+    'NEW CUSTOMER ORDER',
     '',
-    `Customer Name: ${input.customerName.trim()}`,
-    `Mobile Number: ${input.mobileNumber.trim()}`,
+    'Product Photo: Original Product Image',
+    `Print Number: ${printNo}`,
   ];
-
-  const waClean = input.whatsappNumber?.trim();
-  if (waClean && digitsOnly(waClean) !== digitsOnly(input.mobileNumber)) {
-    lines.push(`WhatsApp Number: ${waClean}`);
-  }
-
-  lines.push(
-    `Delivery Address: ${combinedAddress}`,
-    `City: ${input.city.trim()}`,
-    `State: ${input.state.trim()}`,
-    `PIN Code: ${digitsOnly(input.pinCode)}`,
-    '',
-    `Product Design No: ${input.designNumber.trim()}`,
-  );
 
   if (input.productName?.trim()) {
     lines.push(`Product Name: ${input.productName.trim()}`);
   }
+  if (input.designNumber?.trim()) {
+    lines.push(`Design Number: ${input.designNumber.trim()}`);
+  }
 
   lines.push(
+    `Customer Name: ${input.customerName.trim()}`,
+    `WhatsApp Number: ${waDisplay}`,
+  );
+
+  if (
+    input.mobileNumber.trim() &&
+    digitsOnly(input.mobileNumber) !== digitsOnly(waDisplay)
+  ) {
+    lines.push(`Mobile Number: ${input.mobileNumber.trim()}`);
+  }
+
+  lines.push(
+    `Full Address: ${combinedAddress}`,
+    `City: ${input.city.trim()}`,
+    `State: ${input.state.trim()}`,
+    `PIN Code: ${digitsOnly(input.pinCode)}`,
     `Color: ${input.color.trim() || 'Not specified'}`,
     `Size: ${input.size.trim() || 'Not specified'}`,
     `Quantity: ${input.quantity}`,
     `Price: ${priceLabel}`,
     `Total Amount: ${totalLabel}`,
     '',
-    'Please confirm my order.',
+    'Order Status: Awaiting Confirmation',
   );
 
   return lines.join('\n');

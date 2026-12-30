@@ -1,5 +1,5 @@
 import React from 'react';
-import { Images, ShoppingBag } from 'lucide-react';
+import { Images, Share2, ShoppingBag } from 'lucide-react';
 import type { VariantWithDetails } from '../types/catalogue';
 import { formatPrice } from '../utils/imageUtils';
 import { BlobImage } from './BlobImage';
@@ -9,6 +9,7 @@ interface VariantCardProps {
   variant: VariantWithDetails;
   onClick: () => void;
   onBuyNow?: (variantId: string) => void;
+  onShareProduct?: (variantId: string) => void;
   showMainCode?: boolean;
 }
 
@@ -16,6 +17,7 @@ export const VariantCard: React.FC<VariantCardProps> = ({
   variant,
   onClick,
   onBuyNow,
+  onShareProduct,
   showMainCode = true,
 }) => {
   const photoCount = variant.photos.length;
@@ -99,19 +101,35 @@ export const VariantCard: React.FC<VariantCardProps> = ({
         </div>
       </button>
 
-      {onBuyNow ? (
-        <div className="px-2.5 pb-2.5 pt-0.5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onBuyNow(variant.id);
-            }}
-            className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-2.5 text-xs font-bold text-white hover:bg-[#15803D] active:scale-[0.98] transition-all"
-          >
-            <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
-            <span>Buy Now</span>
-          </button>
+      {onBuyNow || onShareProduct ? (
+        <div className="px-2.5 pb-2.5 pt-0.5 flex items-center gap-1.5">
+          {onBuyNow ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onBuyNow(variant.id);
+              }}
+              className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-2 text-xs font-bold text-white hover:bg-[#15803D] active:scale-[0.98] transition-all"
+            >
+              <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+              <span>Buy Now</span>
+            </button>
+          ) : null}
+          {onShareProduct ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onShareProduct(variant.id);
+              }}
+              aria-label="Share Product"
+              title="Share Product"
+              className="h-[36px] w-[36px] shrink-0 inline-flex items-center justify-center rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] text-[#1D2B4F] hover:bg-[#EEF2FF] active:scale-[0.98] transition-all"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

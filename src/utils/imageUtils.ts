@@ -220,10 +220,16 @@ export function generateUniqueShareCode(
 export async function stampDesignNumberOnImage(
   source: CompressedImageResult | Blob | File,
   shareCode: string,
+  options?: { mimeType?: string; quality?: number },
 ): Promise<CompressedImageResult> {
   const label = formatWatermarkCode(shareCode);
   const inputBlob =
     source instanceof Blob ? source : source.blob;
+  const preferredMime =
+    options?.mimeType === 'image/png' || options?.mimeType === 'image/webp' || options?.mimeType === 'image/jpeg'
+      ? options.mimeType
+      : 'image/jpeg';
+  const quality = options?.quality ?? 0.9;
 
   if (!label) {
     if (!(source instanceof Blob)) return source;
@@ -301,25 +307,28 @@ export async function stampDesignNumberOnImage(
               if (res) resolve(res);
               else reject(new Error('toBlob returned null'));
             },
-            'image/jpeg',
-            0.82,
+            preferredMime,
+            preferredMime === 'image/png' ? undefined : quality,
           );
         }),
-        2500,
+        4500,
         'Watermark encode',
       );
       bytes = await blob.arrayBuffer();
     } catch {
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const dataUrl = canvas.toDataURL(
+        preferredMime,
+        preferredMime === 'image/png' ? undefined : quality,
+      );
       const u8 = dataUrlToUint8Array(dataUrl);
       bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
-      blob = new Blob([bytes], { type: 'image/jpeg' });
+      blob = new Blob([bytes], { type: preferredMime });
     }
 
     return {
       blob,
       bytes,
-      mimeType: 'image/jpeg',
+      mimeType: blob.type || preferredMime,
       width: w,
       height: h,
       sizeBytes: bytes.byteLength,
@@ -353,6 +362,110 @@ export async function ensureWatermarkedBlob(
   } catch {
     return baseBlob;
   }
+}
+
+export function getOriginalPhotoBlob(
+  photo:
+    | {
+        originalBytes?: ArrayBuffer | Uint8Array | null;
+        originalMimeType?: string;
+        blob?: Blob | null;
+        bytes?: ArrayBuffer | Uint8Array | null;
+        mimeType?: string;
+      }
+    | null
+    | undefined,
+): { blob: Blob; mimeType: string; isOriginal: boolean } | null {
+  if (!photo) return null;
+  if (photo.originalBytes) {
+    try {
+      const view =
+        photo.originalBytes instanceof ArrayBuffer
+          ? new Uint8Array(photo.originalBytes)
+          : new Uint8Array(
+              photo.originalBytes.buffer,
+              photo.originalBytes.byteOffset,
+              photo.originalBytes.byteLength,
+            );
+      if (view.byteLength > 0) {
+        const copy = new Uint8Array(view.byteLength);
+        copy.set(view);
+        const mimeType = photo.originalMimeType || photo.mimeType || 'image/jpeg';
+        return { blob: new Blob([copy], { type: mimeType }), mimeType, isOriginal: true };
+      }
+    } catch {
+      // Fallback to standard gallery copy
+    }
+  }
+  const fallback = getPhotoBlob(photo);
+  if (!fallback) return null;
+  return { blob: fallback, mimeType: photo.mimeType || fallback.type || 'image/jpeg', isOriginal: false };
+}
+
+export function getExtensionForMime(mimeType: string): string {
+  const lower = (mimeType || '').toLowerCase();
+  if (lower === 'image/png') return 'png';
+  if (lower === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
+/**
+ * Prepares the highest-resolution uncropped image File for sharing via Android Native Share Sheet / WhatsApp.
+ * When includeStamp is true, stamps the transparent Print Number at original dimensions and high quality.
+ */
+export async function getShareReadyPhotoFile(
+  photo: {
+    originalBytes?: ArrayBuffer | Uint8Array | null;
+    originalMimeType?: string;
+    originalWidth?: number;
+    originalHeight?: number;
+    blob?: Blob | null;
+    bytes?: ArrayBuffer | Uint8Array | null;
+    mimeType?: string;
+    watermarkedCode?: string;
+    width?: number;
+    height?: number;
+  },
+  shareCode: string,
+  baseName: string,
+  includeStamp = true,
+): Promise<{ file: File; blob: Blob; width: number; height: number; mimeType: string; isOriginal: boolean } | null> {
+  const source = getOriginalPhotoBlob(photo);
+  if (!source) return null;
+
+  const formattedCode = formatWatermarkCode(shareCode);
+  let outputBlob = source.blob;
+  let outputMime = source.mimeType;
+  let outW = source.isOriginal ? (photo.originalWidth || photo.width || 0) : (photo.width || 0);
+  let outH = source.isOriginal ? (photo.originalHeight || photo.height || 0) : (photo.height || 0);
+
+  if (includeStamp && formattedCode) {
+    // Only stamp if we have the unstamped original, or if the gallery copy lacks this stamp
+    const alreadyStampedWithSame =
+      !source.isOriginal &&
+      Boolean(photo.watermarkedCode) &&
+      photo.watermarkedCode!.trim().toLowerCase() === formattedCode.toLowerCase();
+    if (!alreadyStampedWithSame) {
+      try {
+        const stamped = await stampDesignNumberOnImage(source.blob, formattedCode, {
+          mimeType: source.mimeType,
+          quality: 0.95,
+        });
+        outputBlob = stamped.blob;
+        outputMime = stamped.mimeType;
+        outW = stamped.width || outW;
+        outH = stamped.height || outH;
+      } catch {
+        // Preserve original file if canvas re-encoding fails
+      }
+    }
+  }
+
+  const ext = getExtensionForMime(outputMime);
+  const safeBase = baseName.trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'garment';
+  const fileName = `${safeBase}.${ext}`;
+  const file = new File([outputBlob], fileName, { type: outputMime });
+  return { file, blob: outputBlob, width: outW, height: outH, mimeType: outputMime, isOriginal: source.isOriginal };
 }
 
 export function getPhotoBlob(
@@ -415,12 +528,34 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function formatPrice(price: number | undefined | null): string | null {
+export const CURRENCY_OPTIONS = [
+  { code: 'INR', symbol: '₹', label: 'INR (₹)' },
+  { code: 'USD', symbol: '$', label: 'USD ($)' },
+  { code: 'AED', symbol: 'AED ', label: 'AED' },
+  { code: 'GBP', symbol: '£', label: 'GBP (£)' },
+  { code: 'EUR', symbol: '€', label: 'EUR (€)' },
+] as const;
+
+export function getCurrencySymbol(currencyCode?: string): string {
+  const match = CURRENCY_OPTIONS.find((c) => c.code === (currencyCode || 'INR').toUpperCase());
+  return match?.symbol ?? '₹';
+}
+
+export function formatCurrencyPrice(
+  price: number | undefined | null,
+  currencyCode = 'INR',
+): string | null {
   if (price === undefined || price === null || Number.isNaN(price) || price <= 0) return null;
+  const code = (currencyCode || 'INR').toUpperCase();
+  const locale = code === 'INR' ? 'en-IN' : 'en-US';
   const formatted = Number.isInteger(price)
-    ? price.toLocaleString('en-IN')
-    : price.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-  return `₹${formatted}`;
+    ? price.toLocaleString(locale)
+    : price.toLocaleString(locale, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  return `${getCurrencySymbol(code)}${formatted}`;
+}
+
+export function formatPrice(price: number | undefined | null): string | null {
+  return formatCurrencyPrice(price, 'INR');
 }
 
 export function parsePriceInput(raw: string): number | undefined {

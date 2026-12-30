@@ -11,10 +11,11 @@ import {
 } from 'lucide-react';
 import {
   db,
+  DEFAULT_SELLER_SETTINGS,
   ensureInitialSeed,
   getCustomCategories,
   getLanguagePreference,
-  getSellerWhatsappNumber,
+  getSellerSettings,
   saveCustomCategories,
   setLanguagePreference,
 } from './db/catalogueDb';
@@ -25,14 +26,18 @@ import type {
   LanguageMode,
   MainDesignWithDetails,
   NavTab,
+  SellerSettings,
   VariantWithDetails,
 } from './types/catalogue';
 import { buildCategoryList } from './utils/categories';
 import { t } from './utils/i18n';
 import { getPhotoBlob } from './utils/imageUtils';
+import { readOrderLinkFromHash, type PublicOrderLinkPayload } from './utils/shareUtils';
 import { AddDesignSheet } from './components/AddDesignSheet';
 import { BuyNowOrderSheet } from './components/BuyNowOrderSheet';
 import { MainDesignDetailSheet } from './components/MainDesignDetailSheet';
+import { PublicOrderPage } from './components/PublicOrderPage';
+import { ShareProductSheet } from './components/ShareProductSheet';
 import { VariantDetailSheet } from './components/VariantDetailSheet';
 import { CategoriesView } from './views/CategoriesView';
 import { DesignsView } from './views/DesignsView';
@@ -49,6 +54,7 @@ interface AppHistoryState {
   selectedMainId: string | null;
   selectedVariantId: string | null;
   orderVariantId: string | null;
+  shareVariantId: string | null;
   lightboxOpen: boolean;
   addSheetOpen: boolean;
   addSheetMode: 'new' | 'existing';
@@ -59,12 +65,16 @@ interface AppHistoryState {
 
 export default function App() {
   const isOnline = useOnlineStatus();
+  const [publicOrderPayload, setPublicOrderPayload] = useState<PublicOrderLinkPayload | null>(() =>
+    readOrderLinkFromHash(),
+  );
   const [ready, setReady] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [lang, setLang] = useState<LanguageMode>('en');
   const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [sellerSettings, setSellerSettings] = useState<SellerSettings>(DEFAULT_SELLER_SETTINGS);
   const [sellerWhatsapp, setSellerWhatsapp] = useState('');
   const [designsViewMode, setDesignsViewMode] = useState<DesignsViewMode>('numbers');
   const [designsColorFilter, setDesignsColorFilter] = useState('');
@@ -78,6 +88,7 @@ export default function App() {
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [selectedMainId, setSelectedMainId] = useState<string | null>(null);
   const [orderVariantId, setOrderVariantId] = useState<string | null>(null);
+  const [shareVariantId, setShareVariantId] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   // Track navigation depth so on-screen back/close buttons never exit the app
@@ -90,6 +101,7 @@ export default function App() {
     selectedMainId: null,
     selectedVariantId: null,
     orderVariantId: null,
+    shareVariantId: null,
     lightboxOpen: false,
     addSheetOpen: false,
     addSheetMode: 'new',
@@ -114,6 +126,7 @@ export default function App() {
       selectedMainId,
       selectedVariantId,
       orderVariantId,
+      shareVariantId,
       lightboxOpen,
       addSheetOpen,
       addSheetMode,
@@ -128,6 +141,7 @@ export default function App() {
     selectedMainId,
     selectedVariantId,
     orderVariantId,
+    shareVariantId,
     lightboxOpen,
     addSheetOpen,
     addSheetMode,
@@ -144,6 +158,7 @@ export default function App() {
     setSelectedMainId(state.selectedMainId);
     setSelectedVariantId(state.selectedVariantId);
     setOrderVariantId(state.orderVariantId);
+    setShareVariantId(state.shareVariantId);
     setLightboxOpen(state.lightboxOpen);
     setAddSheetOpen(state.addSheetOpen);
     setAddSheetMode(state.addSheetMode);
@@ -212,6 +227,7 @@ export default function App() {
         selectedMainId: existing.selectedMainId ?? null,
         selectedVariantId: existing.selectedVariantId ?? null,
         orderVariantId: existing.orderVariantId ?? null,
+        shareVariantId: existing.shareVariantId ?? null,
         lightboxOpen: Boolean(existing.lightboxOpen),
         addSheetOpen: Boolean(existing.addSheetOpen),
         addSheetMode: existing.addSheetMode ?? 'new',
@@ -244,6 +260,7 @@ export default function App() {
           selectedMainId: state.selectedMainId ?? null,
           selectedVariantId: state.selectedVariantId ?? null,
           orderVariantId: state.orderVariantId ?? null,
+          shareVariantId: state.shareVariantId ?? null,
           lightboxOpen: Boolean(state.lightboxOpen),
           addSheetOpen: Boolean(state.addSheetOpen),
           addSheetMode: state.addSheetMode ?? 'new',
@@ -253,8 +270,16 @@ export default function App() {
       }
     };
 
+    const handleHashChange = () => {
+      setPublicOrderPayload(readOrderLinkFromHash());
+    };
+
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('hashchange', handleHashChange);
+    };
   }, [applyNavState]);
 
   useEffect(() => {
@@ -283,15 +308,16 @@ export default function App() {
     (async () => {
       try {
         await ensureInitialSeed();
-        const [savedLang, savedCats, savedWhatsapp] = await Promise.all([
+        const [savedLang, savedCats, savedSettings] = await Promise.all([
           getLanguagePreference(),
           getCustomCategories(),
-          getSellerWhatsappNumber(),
+          getSellerSettings(),
         ]);
         if (!cancelled) {
           setLang(savedLang);
           setCustomCategories(savedCats);
-          setSellerWhatsapp(savedWhatsapp);
+          setSellerSettings(savedSettings);
+          setSellerWhatsapp(savedSettings.whatsappNumber);
           setDbError(null);
         }
       } catch (err) {
@@ -417,6 +443,10 @@ export default function App() {
   const orderSiblingVariants = orderVariant
     ? (groupById.get(orderVariant.mainDesign.id)?.variants ?? [orderVariant])
     : [];
+  const shareVariant = shareVariantId ? (variantById.get(shareVariantId) ?? null) : null;
+  const shareSiblingVariants = shareVariant
+    ? (groupById.get(shareVariant.mainDesign.id)?.variants ?? [shareVariant])
+    : [];
 
   const categories = useMemo(() => {
     const usedCats = safeMainDesigns.map((m) => m.category ?? '').filter(Boolean);
@@ -480,6 +510,13 @@ export default function App() {
     });
   };
 
+  const openShareProduct = (variantId: string) => {
+    pushNavState({
+      shareVariantId: variantId,
+      lightboxOpen: false,
+    });
+  };
+
   const handleToggleQuickLang = async () => {
     const next: LanguageMode = lang === 'en' ? 'hi' : lang === 'hi' ? 'both' : 'en';
     setLang(next);
@@ -505,6 +542,7 @@ export default function App() {
       navStateRef.current.selectedMainId !== null ||
       navStateRef.current.selectedVariantId !== null ||
       navStateRef.current.orderVariantId !== null ||
+      navStateRef.current.shareVariantId !== null ||
       navStateRef.current.lightboxOpen;
     const targetMode = extra?.designsViewMode ?? navStateRef.current.designsViewMode;
     const targetColor = extra?.designsColorFilter ?? navStateRef.current.designsColorFilter;
@@ -526,12 +564,35 @@ export default function App() {
         selectedMainId: null,
         selectedVariantId: null,
         orderVariantId: null,
+        shareVariantId: null,
         lightboxOpen: false,
         addSheetOpen: false,
       });
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
+
+  // Dedicated zero-login, mobile-friendly public customer order page (#order=...)
+  if (publicOrderPayload) {
+    return (
+      <PublicOrderPage
+        payload={publicOrderPayload}
+        canExitToApp={safeMainDesigns.length > 0 || safeVariants.length > 0}
+        onExitToApp={() => {
+          try {
+            window.history.replaceState(
+              { __gdc: true, depth: 0, ...navStateRef.current },
+              '',
+              `${window.location.pathname}${window.location.search}`,
+            );
+          } catch {
+            window.location.hash = '';
+          }
+          setPublicOrderPayload(null);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-dvh flex flex-col bg-[#F8F8FA] text-[#14161A]">
@@ -618,6 +679,7 @@ export default function App() {
                 onOpenVariant={openVariantSheet}
                 onOpenMainDesign={openMainDesignSheet}
                 onBuyNow={openBuyNow}
+                onShareProduct={openShareProduct}
                 onFilterByColor={(colorName) => {
                   handleNavigate('designs', {
                     designsViewMode: 'numbers',
@@ -677,6 +739,7 @@ export default function App() {
                 onOpenVariant={openVariantSheet}
                 onOpenMainDesign={openMainDesignSheet}
                 onBuyNow={openBuyNow}
+                onShareProduct={openShareProduct}
                 onAddNew={() => openAddNew(designsCategoryFilter || undefined)}
               />
             ) : null}
@@ -690,6 +753,7 @@ export default function App() {
                 onOpenVariant={openVariantSheet}
                 onOpenMainDesign={openMainDesignSheet}
                 onBuyNow={openBuyNow}
+                onShareProduct={openShareProduct}
               />
             ) : null}
 
@@ -702,14 +766,25 @@ export default function App() {
                 orders={orders}
                 variantById={variantById}
                 sellerWhatsapp={sellerWhatsapp}
-                onSellerWhatsappChange={setSellerWhatsapp}
+                sellerSettings={sellerSettings}
+                onSellerWhatsappChange={(num) => {
+                  setSellerWhatsapp(num);
+                  setSellerSettings((prev) => ({ ...prev, whatsappNumber: num }));
+                }}
+                onSellerSettingsChange={(next) => {
+                  setSellerSettings(next);
+                  setSellerWhatsapp(next.whatsappNumber);
+                }}
                 lang={lang}
                 onChangeLang={setLang}
                 onNotify={notify}
                 onDataChanged={() => {
                   setRefreshTick((n) => n + 1);
                   void getCustomCategories().then(setCustomCategories);
-                  void getSellerWhatsappNumber().then(setSellerWhatsapp);
+                  void getSellerSettings().then((s) => {
+                    setSellerSettings(s);
+                    setSellerWhatsapp(s.whatsappNumber);
+                  });
                 }}
               />
             ) : null}
@@ -784,6 +859,7 @@ export default function App() {
         onOpenMainDesign={openMainDesignSheet}
         onAddColorToMain={(mainId) => openAddColor(mainId)}
         onBuyNow={openBuyNow}
+        onShareProduct={openShareProduct}
         onNotify={notify}
       />
 
@@ -796,6 +872,7 @@ export default function App() {
         onOpenVariant={openVariantSheet}
         onAddColorToThis={(mainId) => openAddColor(mainId)}
         onBuyNow={openBuyNow}
+        onShareProduct={openShareProduct}
         onNotify={notify}
       />
 
@@ -805,9 +882,32 @@ export default function App() {
         initialVariant={orderVariant}
         siblingVariants={orderSiblingVariants}
         sellerWhatsapp={sellerWhatsapp}
-        onSellerWhatsappChanged={setSellerWhatsapp}
+        sellerSettings={sellerSettings}
+        onSellerWhatsappChanged={(num) => {
+          setSellerWhatsapp(num);
+          setSellerSettings((prev) => ({ ...prev, whatsappNumber: num }));
+        }}
         onClose={() => goBackOrFallback({ orderVariantId: null })}
         onNotify={notify}
+      />
+
+      {/* Complete Social Media Share + Reusable Order Link Sheet */}
+      <ShareProductSheet
+        open={Boolean(shareVariant)}
+        variant={shareVariant}
+        siblingVariants={shareSiblingVariants}
+        sellerSettings={sellerSettings}
+        onClose={() => goBackOrFallback({ shareVariantId: null })}
+        onNotify={notify}
+        onOpenOrderPreview={(orderUrl) => {
+          const hashIdx = orderUrl.indexOf('#order=');
+          if (hashIdx >= 0) {
+            const parsed = readOrderLinkFromHash(orderUrl.slice(hashIdx));
+            if (parsed) {
+              setPublicOrderPayload(parsed);
+            }
+          }
+        }}
       />
 
       {/* Add Design / Add Color Sheet */}

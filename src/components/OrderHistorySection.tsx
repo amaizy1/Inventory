@@ -163,6 +163,7 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-mono text-xs font-bold text-[#14161A] tabular-nums">
+                        {order.shareCode ? `${order.shareCode} · ` : ''}
                         {order.designNumber}
                       </span>
                       <span

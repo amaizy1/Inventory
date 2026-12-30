@@ -3,9 +3,11 @@ import {
   db,
   getAllOrders,
   getCustomCategories,
+  getSellerSettings,
   getSellerWhatsappNumber,
   requestPersistentStorage,
   saveCustomCategories,
+  saveSellerSettings,
   setLastBackupAt,
   setSellerWhatsappNumber,
 } from '../db/catalogueDb';
@@ -133,13 +135,13 @@ export async function exportZipBackup(
   method: 'shared' | 'downloaded';
 }> {
   onProgress?.('Reading catalogue records...');
-  const [mainDesigns, variants, photos, categories, orders, sellerWhatsapp] = await Promise.all([
+  const [mainDesigns, variants, photos, categories, orders, sellerSettings] = await Promise.all([
     db.mainDesigns.toArray(),
     db.variants.toArray(),
     db.photos.toArray(),
     getCustomCategories(),
     getAllOrders(),
-    getSellerWhatsappNumber(),
+    getSellerSettings(),
   ]);
 
   const variantMap = new Map(variants.map((v) => [v.id, v]));
@@ -184,7 +186,8 @@ export async function exportZipBackup(
     version: 1,
     exportedAt: now,
     categories,
-    sellerWhatsapp: sellerWhatsapp || undefined,
+    sellerWhatsapp: sellerSettings.whatsappNumber || undefined,
+    sellerSettings,
     orders: orders.length > 0 ? orders : undefined,
     mainDesigns,
     variants,
@@ -213,13 +216,13 @@ export async function exportJsonBackup(
   method: 'shared' | 'downloaded';
 }> {
   onProgress?.('Reading catalogue records...');
-  const [mainDesigns, variants, photos, categories, orders, sellerWhatsapp] = await Promise.all([
+  const [mainDesigns, variants, photos, categories, orders, sellerSettings] = await Promise.all([
     db.mainDesigns.toArray(),
     db.variants.toArray(),
     db.photos.toArray(),
     getCustomCategories(),
     getAllOrders(),
-    getSellerWhatsappNumber(),
+    getSellerSettings(),
   ]);
 
   const manifestPhotos: BackupManifestPhoto[] = [];
@@ -251,7 +254,8 @@ export async function exportJsonBackup(
     version: 1,
     exportedAt: now,
     categories,
-    sellerWhatsapp: sellerWhatsapp || undefined,
+    sellerWhatsapp: sellerSettings.whatsappNumber || undefined,
+    sellerSettings,
     orders: orders.length > 0 ? orders : undefined,
     mainDesigns,
     variants,
@@ -476,7 +480,15 @@ export async function restoreFromParsedBackup(
     const existingCats = mode === 'merge' ? await getCustomCategories() : [];
     await saveCustomCategories([...existingCats, ...payload.categories]);
   }
-  if (payload.sellerWhatsapp && payload.sellerWhatsapp.trim()) {
+  if (payload.sellerSettings) {
+    const existingSettings = await getSellerSettings();
+    if (mode === 'replace' || !existingSettings.whatsappNumber) {
+      await saveSellerSettings({
+        ...existingSettings,
+        ...payload.sellerSettings,
+      });
+    }
+  } else if (payload.sellerWhatsapp && payload.sellerWhatsapp.trim()) {
     const existingWa = await getSellerWhatsappNumber();
     if (mode === 'replace' || !existingWa) {
       await setSellerWhatsappNumber(payload.sellerWhatsapp.trim());

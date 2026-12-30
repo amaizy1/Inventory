@@ -24,6 +24,7 @@ interface HomeViewProps {
   onOpenVariant: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
   onBuyNow?: (variantId: string) => void;
+  onShareProduct?: (variantId: string) => void;
   onFilterByColor: (colorName: string) => void;
   onViewAllDesigns: (mode: 'numbers' | 'grouped') => void;
 }
@@ -40,6 +41,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenVariant,
   onOpenMainDesign,
   onBuyNow,
+  onShareProduct,
   onFilterByColor,
   onViewAllDesigns,
 }) => {
@@ -179,6 +181,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onOpenGroup={() => onOpenMainDesign(group.id)}
                   onOpenVariant={onOpenVariant}
                   onBuyNow={onBuyNow}
+                  onShareProduct={onShareProduct}
                 />
               ))}
             </div>
@@ -206,6 +209,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   variant={variant}
                   onClick={() => onOpenVariant(variant.id)}
                   onBuyNow={onBuyNow}
+                  onShareProduct={onShareProduct}
                 />
               ))}
             </div>
