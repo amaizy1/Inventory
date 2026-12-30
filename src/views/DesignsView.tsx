@@ -26,6 +26,7 @@ interface DesignsViewProps {
   onChangeCategory?: (category: string) => void;
   onOpenVariant: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
+  onBuyNow?: (variantId: string) => void;
   onAddNew: () => void;
 }
 
@@ -42,6 +43,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
   onChangeCategory,
   onOpenVariant,
   onOpenMainDesign,
+  onBuyNow,
   onAddNew,
 }) => {
   const [sortBy, setSortBy] = useState<SortOption>('newest');
@@ -266,6 +268,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
                 key={variant.id}
                 variant={variant}
                 onClick={() => onOpenVariant(variant.id)}
+                onBuyNow={onBuyNow}
               />
             ))}
           </div>
@@ -283,6 +286,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
               lang={lang}
               onOpenGroup={() => onOpenMainDesign(group.id)}
               onOpenVariant={onOpenVariant}
+              onBuyNow={onBuyNow}
             />
           ))}
         </div>

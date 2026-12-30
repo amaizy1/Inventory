@@ -10,6 +10,7 @@ import {
   Pencil,
   Plus,
   Share2,
+  ShoppingBag,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PhotoLightbox } from './PhotoLightbox';
+import { ProductDetailsView } from './ProductDetailsSection';
 
 interface VariantDetailSheetProps {
   variant: VariantWithDetails | null;
@@ -47,6 +49,7 @@ interface VariantDetailSheetProps {
   onSelectSibling: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
   onAddColorToMain?: (mainDesignId: string) => void;
+  onBuyNow?: (variantId: string) => void;
   onNotify: (message: string) => void;
   lightboxOpen?: boolean;
   onLightboxOpenChange?: (open: boolean) => void;
@@ -60,6 +63,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
   onSelectSibling,
   onOpenMainDesign,
   onAddColorToMain,
+  onBuyNow,
   onNotify,
   lightboxOpen: controlledLightboxOpen,
   onLightboxOpenChange,
@@ -238,7 +242,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
       </header>
 
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto pb-safe">
+      <div className={`flex-1 overflow-y-auto ${onBuyNow ? 'pb-24' : 'pb-safe'}`}>
         <div className="mx-auto max-w-5xl px-0.5 py-2 grid grid-cols-1 lg:grid-cols-12 gap-2 items-start">
           {/* Left: Photo Gallery */}
           <div className="lg:col-span-7 space-y-3">
@@ -656,6 +660,15 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
               </div>
             )}
 
+            {!editing && variant.mainDesign.details ? (
+              <ProductDetailsView
+                details={variant.mainDesign.details}
+                activeColorName={variant.colorName}
+                title={variant.mainDesign.title || variant.designNumber}
+                onNotify={onNotify}
+              />
+            ) : null}
+
             {/* Sibling Colors under same Main Design */}
             {siblingVariants.length > 1 || onAddColorToMain ? (
               <div className="rounded-2xl bg-white border border-[#E4E5EB] p-4 space-y-3">
@@ -728,6 +741,39 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Prominent Sticky Buy Now Bar */}
+      {onBuyNow ? (
+        <div className="shrink-0 bg-white border-t border-[#E4E5EB] px-3 sm:px-5 py-2.5 pb-safe shadow-[0_-4px_16px_rgba(20,22,26,0.06)]">
+          <div className="mx-auto max-w-5xl flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              {formatPrice(variant.price ?? variant.mainDesign.price) ? (
+                <div className="text-lg font-bold text-[#14161A] tabular-nums leading-tight">
+                  {formatPrice(variant.price ?? variant.mainDesign.price)}
+                </div>
+              ) : (
+                <div className="font-mono text-sm font-bold text-[#14161A] tabular-nums leading-tight">
+                  {variant.designNumber}
+                </div>
+              )}
+              <div className="text-[11px] font-medium text-[#555963] truncate">
+                {variant.colorName}
+                {formatPrice(variant.price ?? variant.mainDesign.price)
+                  ? ` · ${variant.designNumber}`
+                  : ''}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onBuyNow(variant.id)}
+              className="inline-flex min-h-[48px] flex-1 max-w-[260px] items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-5 text-sm sm:text-base font-bold text-white hover:bg-[#15803D] active:scale-[0.985] transition-all shadow-xs"
+            >
+              <ShoppingBag className="h-4.5 w-4.5 shrink-0" />
+              <span>Buy Now</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Full-Screen Zoom Lightbox */}
       {lightboxOpen && variant.photos.length > 0 ? (

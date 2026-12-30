@@ -13,6 +13,49 @@ export type SortOption =
   | 'priceAsc'
   | 'priceDesc';
 
+export interface SizeChartColumn {
+  key: string;
+  label: string;
+}
+
+export interface SizeChartMeasurements {
+  length?: string;
+  chestBust?: string;
+  waist?: string;
+  hip?: string;
+  [key: string]: string | undefined;
+}
+
+export interface SizeChartRow {
+  size: string;
+  length?: string;
+  chestBust?: string;
+  waist?: string;
+  hip?: string;
+  cm?: SizeChartMeasurements;
+  [key: string]: string | SizeChartMeasurements | undefined;
+}
+
+export interface GarmentDetails {
+  sizes?: string[];
+  sizeChart?: SizeChartRow[];
+  sizeChartColumns?: SizeChartColumn[];
+  sizeChartUnit?: 'inch' | 'cm';
+  fabric?: string;
+  bottomFabric?: string;
+  stitchType?: string;
+  bottomColor?: string;
+  fitShape?: string;
+  bottomType?: string;
+  length?: string;
+  sleeveLength?: string;
+  netQuantity?: string;
+  dupattaFabric?: string;
+  neck?: string;
+  pattern?: string;
+  dupattaColor?: string;
+}
+
 export interface MainDesign {
   id: string;
   mainDesignCode: string;
@@ -21,6 +64,7 @@ export interface MainDesign {
   category?: string;
   price?: number;
   coverVariantId?: string;
+  details?: GarmentDetails;
   createdAt: string;
   updatedAt: string;
 }
@@ -86,11 +130,43 @@ export interface BackupManifestPhoto {
   dataUrl?: string;
 }
 
+export type OrderStatus = 'pending_confirmation' | 'confirmed' | 'cancelled';
+
+export interface OrderRecord {
+  id: string;
+  variantId: string;
+  mainDesignId: string;
+  designNumber: string;
+  shareCode?: string;
+  productName: string;
+  color: string;
+  size: string;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  customerName: string;
+  mobileNumber: string;
+  whatsappNumber: string;
+  deliveryAddress: string;
+  houseFlatNumber: string;
+  areaLocality: string;
+  city: string;
+  state: string;
+  pinCode: string;
+  sellerWhatsappNumber: string;
+  messageText: string;
+  status: OrderStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface BackupPayload {
   format: 'garment-design-catalogue-backup';
   version: 1;
   exportedAt: string;
   categories?: string[];
+  sellerWhatsapp?: string;
+  orders?: OrderRecord[];
   mainDesigns: MainDesign[];
   variants: DesignVariant[];
   photos: BackupManifestPhoto[];

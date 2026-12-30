@@ -5,6 +5,7 @@ import {
   Check,
   Pencil,
   Plus,
+  ShoppingBag,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -13,13 +14,18 @@ import {
   setMainDesignCoverVariant,
   updateMainDesign,
 } from '../db/catalogueDb';
-import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
+import type { GarmentDetails, LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import type { CategoryDefinition } from '../utils/categories';
 import { formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  cleanGarmentDetails,
+  ProductDetailsEditor,
+  ProductDetailsView,
+} from './ProductDetailsSection';
 
 interface MainDesignDetailSheetProps {
   group: MainDesignWithDetails | null;
@@ -28,6 +34,7 @@ interface MainDesignDetailSheetProps {
   onClose: () => void;
   onOpenVariant: (variantId: string) => void;
   onAddColorToThis: (mainDesignId: string) => void;
+  onBuyNow?: (variantId: string) => void;
   onNotify: (message: string) => void;
 }
 
@@ -38,6 +45,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   onClose,
   onOpenVariant,
   onAddColorToThis,
+  onBuyNow,
   onNotify,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -46,6 +54,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   const [category, setCategory] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [details, setDetails] = useState<GarmentDetails>({});
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -57,6 +66,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
     setCategory(group.category ?? '');
     setTitle(group.title);
     setDescription(group.description);
+    setDetails(group.details ? { ...group.details } : {});
     setError(null);
   }, [group?.id]);
 
@@ -80,6 +90,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
         description,
         category: category.trim() || undefined,
         price: parsePriceInput(priceInput),
+        details: cleanGarmentDetails(details),
       });
       setEditing(false);
       onNotify(`Updated ${code.trim()}.`);
@@ -123,8 +134,11 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
             type="button"
             onClick={() => {
               setCode(group.mainDesignCode);
+              setPriceInput(group.price !== undefined && group.price > 0 ? String(group.price) : '');
+              setCategory(group.category ?? '');
               setTitle(group.title);
               setDescription(group.description);
+              setDetails(group.details ? { ...group.details } : {});
               setError(null);
               setEditing((prev) => !prev);
             }}
@@ -144,7 +158,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto pb-safe">
+      <div className={`flex-1 overflow-y-auto ${onBuyNow && group.variants.length > 0 ? 'pb-24' : 'pb-safe'}`}>
         <div className="mx-auto max-w-4xl px-0.5 py-2 space-y-2">
           {/* Header / Edit Panel */}
           {editing ? (
@@ -219,6 +233,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                   className="w-full rounded-xl border border-[#D4D7DF] px-3 py-2 text-sm text-[#14161A] resize-none"
                 />
               </div>
+              <ProductDetailsEditor value={details} onChange={setDetails} defaultOpen />
               {error ? (
                 <p className="flex items-center gap-1.5 text-xs font-medium text-[#B91C1C]">
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" />
@@ -305,6 +320,14 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
               </button>
             </div>
           )}
+
+          {!editing && group.details ? (
+            <ProductDetailsView
+              details={group.details}
+              title={group.title || group.mainDesignCode}
+              onNotify={onNotify}
+            />
+          ) : null}
 
           {/* Colors & Design Numbers Grid */}
           <div className="space-y-3">
@@ -453,6 +476,48 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
           </div>
         </div>
       </div>
+
+      {onBuyNow && group.variants.length > 0
+        ? (() => {
+            const coverVariant =
+              (group.coverVariantId
+                ? group.variants.find((item) => item.id === group.coverVariantId)
+                : undefined) ??
+              group.variants.find((item) => Boolean(item.coverPhoto?.blob)) ??
+              group.variants[0];
+            if (!coverVariant) return null;
+            const displayPrice = formatPrice(coverVariant.price ?? group.price);
+            return (
+              <div className="shrink-0 bg-white border-t border-[#E4E5EB] px-3 sm:px-5 py-2.5 pb-safe shadow-[0_-4px_16px_rgba(20,22,26,0.06)]">
+                <div className="mx-auto max-w-4xl flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    {displayPrice ? (
+                      <div className="text-lg font-bold text-[#14161A] tabular-nums leading-tight">
+                        {displayPrice}
+                      </div>
+                    ) : (
+                      <div className="font-mono text-sm font-bold text-[#14161A] tabular-nums leading-tight">
+                        {coverVariant.designNumber}
+                      </div>
+                    )}
+                    <div className="text-[11px] font-medium text-[#555963] truncate">
+                      {coverVariant.colorName} · {group.variants.length}{' '}
+                      {group.variants.length === 1 ? 'color' : 'colors'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onBuyNow(coverVariant.id)}
+                    className="inline-flex min-h-[48px] flex-1 max-w-[260px] items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-5 text-sm sm:text-base font-bold text-white hover:bg-[#15803D] active:scale-[0.985] transition-all shadow-xs"
+                  >
+                    <ShoppingBag className="h-4.5 w-4.5 shrink-0" />
+                    <span>Buy Now</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()
+        : null}
 
       <ConfirmDialog
         open={confirmDelete}

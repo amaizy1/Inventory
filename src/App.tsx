@@ -14,6 +14,7 @@ import {
   ensureInitialSeed,
   getCustomCategories,
   getLanguagePreference,
+  getSellerWhatsappNumber,
   saveCustomCategories,
   setLanguagePreference,
 } from './db/catalogueDb';
@@ -30,6 +31,7 @@ import { buildCategoryList } from './utils/categories';
 import { t } from './utils/i18n';
 import { getPhotoBlob } from './utils/imageUtils';
 import { AddDesignSheet } from './components/AddDesignSheet';
+import { BuyNowOrderSheet } from './components/BuyNowOrderSheet';
 import { MainDesignDetailSheet } from './components/MainDesignDetailSheet';
 import { VariantDetailSheet } from './components/VariantDetailSheet';
 import { CategoriesView } from './views/CategoriesView';
@@ -46,6 +48,7 @@ interface AppHistoryState {
   designsCategoryFilter: string;
   selectedMainId: string | null;
   selectedVariantId: string | null;
+  orderVariantId: string | null;
   lightboxOpen: boolean;
   addSheetOpen: boolean;
   addSheetMode: 'new' | 'existing';
@@ -62,6 +65,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [lang, setLang] = useState<LanguageMode>('en');
   const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [sellerWhatsapp, setSellerWhatsapp] = useState('');
   const [designsViewMode, setDesignsViewMode] = useState<DesignsViewMode>('numbers');
   const [designsColorFilter, setDesignsColorFilter] = useState('');
   const [designsCategoryFilter, setDesignsCategoryFilter] = useState('');
@@ -73,6 +77,7 @@ export default function App() {
   const [addSheetCategory, setAddSheetCategory] = useState<string | undefined>(undefined);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [selectedMainId, setSelectedMainId] = useState<string | null>(null);
+  const [orderVariantId, setOrderVariantId] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   // Track navigation depth so on-screen back/close buttons never exit the app
@@ -84,6 +89,7 @@ export default function App() {
     designsCategoryFilter: '',
     selectedMainId: null,
     selectedVariantId: null,
+    orderVariantId: null,
     lightboxOpen: false,
     addSheetOpen: false,
     addSheetMode: 'new',
@@ -107,6 +113,7 @@ export default function App() {
       designsCategoryFilter,
       selectedMainId,
       selectedVariantId,
+      orderVariantId,
       lightboxOpen,
       addSheetOpen,
       addSheetMode,
@@ -120,6 +127,7 @@ export default function App() {
     designsCategoryFilter,
     selectedMainId,
     selectedVariantId,
+    orderVariantId,
     lightboxOpen,
     addSheetOpen,
     addSheetMode,
@@ -135,6 +143,7 @@ export default function App() {
     setDesignsCategoryFilter(state.designsCategoryFilter);
     setSelectedMainId(state.selectedMainId);
     setSelectedVariantId(state.selectedVariantId);
+    setOrderVariantId(state.orderVariantId);
     setLightboxOpen(state.lightboxOpen);
     setAddSheetOpen(state.addSheetOpen);
     setAddSheetMode(state.addSheetMode);
@@ -202,6 +211,7 @@ export default function App() {
         designsCategoryFilter: existing.designsCategoryFilter ?? '',
         selectedMainId: existing.selectedMainId ?? null,
         selectedVariantId: existing.selectedVariantId ?? null,
+        orderVariantId: existing.orderVariantId ?? null,
         lightboxOpen: Boolean(existing.lightboxOpen),
         addSheetOpen: Boolean(existing.addSheetOpen),
         addSheetMode: existing.addSheetMode ?? 'new',
@@ -233,6 +243,7 @@ export default function App() {
           designsCategoryFilter: state.designsCategoryFilter ?? '',
           selectedMainId: state.selectedMainId ?? null,
           selectedVariantId: state.selectedVariantId ?? null,
+          orderVariantId: state.orderVariantId ?? null,
           lightboxOpen: Boolean(state.lightboxOpen),
           addSheetOpen: Boolean(state.addSheetOpen),
           addSheetMode: state.addSheetMode ?? 'new',
@@ -272,13 +283,15 @@ export default function App() {
     (async () => {
       try {
         await ensureInitialSeed();
-        const [savedLang, savedCats] = await Promise.all([
+        const [savedLang, savedCats, savedWhatsapp] = await Promise.all([
           getLanguagePreference(),
           getCustomCategories(),
+          getSellerWhatsappNumber(),
         ]);
         if (!cancelled) {
           setLang(savedLang);
           setCustomCategories(savedCats);
+          setSellerWhatsapp(savedWhatsapp);
           setDbError(null);
         }
       } catch (err) {
@@ -301,6 +314,11 @@ export default function App() {
   const mainDesigns = useLiveQuery(async () => db.mainDesigns.toArray(), [refreshTick], undefined);
   const variants = useLiveQuery(async () => db.variants.toArray(), [refreshTick], undefined);
   const photos = useLiveQuery(async () => db.photos.toArray(), [refreshTick], undefined);
+  const orders = useLiveQuery(
+    async () => (await db.orders.toArray()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [refreshTick],
+    [],
+  );
 
   const dataLoading = mainDesigns === undefined || variants === undefined || photos === undefined;
   const safeMainDesigns = mainDesigns ?? [];
@@ -395,6 +413,10 @@ export default function App() {
   const siblingVariants = activeVariant
     ? (groupById.get(activeVariant.mainDesign.id)?.variants ?? [activeVariant])
     : [];
+  const orderVariant = orderVariantId ? (variantById.get(orderVariantId) ?? null) : null;
+  const orderSiblingVariants = orderVariant
+    ? (groupById.get(orderVariant.mainDesign.id)?.variants ?? [orderVariant])
+    : [];
 
   const categories = useMemo(() => {
     const usedCats = safeMainDesigns.map((m) => m.category ?? '').filter(Boolean);
@@ -451,6 +473,13 @@ export default function App() {
     });
   };
 
+  const openBuyNow = (variantId: string) => {
+    pushNavState({
+      orderVariantId: variantId,
+      lightboxOpen: false,
+    });
+  };
+
   const handleToggleQuickLang = async () => {
     const next: LanguageMode = lang === 'en' ? 'hi' : lang === 'hi' ? 'both' : 'en';
     setLang(next);
@@ -475,6 +504,7 @@ export default function App() {
       navStateRef.current.addSheetOpen ||
       navStateRef.current.selectedMainId !== null ||
       navStateRef.current.selectedVariantId !== null ||
+      navStateRef.current.orderVariantId !== null ||
       navStateRef.current.lightboxOpen;
     const targetMode = extra?.designsViewMode ?? navStateRef.current.designsViewMode;
     const targetColor = extra?.designsColorFilter ?? navStateRef.current.designsColorFilter;
@@ -495,6 +525,7 @@ export default function App() {
         designsCategoryFilter: targetCategory,
         selectedMainId: null,
         selectedVariantId: null,
+        orderVariantId: null,
         lightboxOpen: false,
         addSheetOpen: false,
       });
@@ -586,6 +617,7 @@ export default function App() {
                 onAddColorExisting={() => openAddColor()}
                 onOpenVariant={openVariantSheet}
                 onOpenMainDesign={openMainDesignSheet}
+                onBuyNow={openBuyNow}
                 onFilterByColor={(colorName) => {
                   handleNavigate('designs', {
                     designsViewMode: 'numbers',
@@ -644,6 +676,7 @@ export default function App() {
                 onChangeCategory={(cat) => replaceNavState({ designsCategoryFilter: cat })}
                 onOpenVariant={openVariantSheet}
                 onOpenMainDesign={openMainDesignSheet}
+                onBuyNow={openBuyNow}
                 onAddNew={() => openAddNew(designsCategoryFilter || undefined)}
               />
             ) : null}
@@ -656,6 +689,7 @@ export default function App() {
                 lang={lang}
                 onOpenVariant={openVariantSheet}
                 onOpenMainDesign={openMainDesignSheet}
+                onBuyNow={openBuyNow}
               />
             ) : null}
 
@@ -665,12 +699,17 @@ export default function App() {
                 variantCount={safeVariants.length}
                 photoCount={safePhotos.length}
                 photoBytes={totalPhotoBytes}
+                orders={orders}
+                variantById={variantById}
+                sellerWhatsapp={sellerWhatsapp}
+                onSellerWhatsappChange={setSellerWhatsapp}
                 lang={lang}
                 onChangeLang={setLang}
                 onNotify={notify}
                 onDataChanged={() => {
                   setRefreshTick((n) => n + 1);
                   void getCustomCategories().then(setCustomCategories);
+                  void getSellerWhatsappNumber().then(setSellerWhatsapp);
                 }}
               />
             ) : null}
@@ -744,6 +783,7 @@ export default function App() {
         onSelectSibling={(id) => replaceNavState({ selectedVariantId: id, lightboxOpen: false })}
         onOpenMainDesign={openMainDesignSheet}
         onAddColorToMain={(mainId) => openAddColor(mainId)}
+        onBuyNow={openBuyNow}
         onNotify={notify}
       />
 
@@ -755,6 +795,18 @@ export default function App() {
         onClose={() => goBackOrFallback({ selectedMainId: null })}
         onOpenVariant={openVariantSheet}
         onAddColorToThis={(mainId) => openAddColor(mainId)}
+        onBuyNow={openBuyNow}
+        onNotify={notify}
+      />
+
+      {/* Buy Now – WhatsApp Order Sheet */}
+      <BuyNowOrderSheet
+        open={Boolean(orderVariant)}
+        initialVariant={orderVariant}
+        siblingVariants={orderSiblingVariants}
+        sellerWhatsapp={sellerWhatsapp}
+        onSellerWhatsappChanged={setSellerWhatsapp}
+        onClose={() => goBackOrFallback({ orderVariantId: null })}
         onNotify={notify}
       />
 

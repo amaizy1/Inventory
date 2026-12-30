@@ -7,6 +7,7 @@ import {
 } from '../db/catalogueDb';
 import type {
   DesignVariant,
+  GarmentDetails,
   LanguageMode,
   MainDesign,
 } from '../types/catalogue';
@@ -20,6 +21,7 @@ import {
   type CompressedImageResult,
 } from '../utils/imageUtils';
 import { ColorDot } from './ColorDot';
+import { cleanGarmentDetails, ProductDetailsEditor } from './ProductDetailsSection';
 
 interface DraftFile {
   id: string;
@@ -94,6 +96,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
   const [category, setCategory] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [details, setDetails] = useState<GarmentDetails>({});
   const [selectedMainId, setSelectedMainId] = useState('');
   const [rows, setRows] = useState<VariantDraftRow[]>([createEmptyRow('#B91C1C')]);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +130,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
       setCategory(initialCategory ?? '');
       setTitle('');
       setDescription('');
+      setDetails({});
       setSelectedMainId(
         initialMainDesignId && existingMainDesigns.some((m) => m.id === initialMainDesignId)
           ? initialMainDesignId
@@ -365,6 +369,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
             description: description.trim(),
             category: category.trim() || undefined,
             price: defaultMainPrice,
+            details: cleanGarmentDetails(details),
             variants: payloadVariants,
           });
           onSaved(
@@ -564,6 +569,8 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                     className="w-full rounded-xl border border-[#D4D7DF] px-3 py-2 text-sm text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20 resize-none"
                   />
                 </div>
+
+                <ProductDetailsEditor value={details} onChange={setDetails} />
               </>
             ) : (
               <div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Layers } from 'lucide-react';
+import { Layers, ShoppingBag } from 'lucide-react';
 import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import { formatPrice } from '../utils/imageUtils';
@@ -10,6 +10,7 @@ interface MainDesignCardProps {
   lang: LanguageMode;
   onOpenGroup: () => void;
   onOpenVariant?: (variantId: string) => void;
+  onBuyNow?: (variantId: string) => void;
 }
 
 const MAX_VISIBLE_SWATCHES = 4;
@@ -18,6 +19,7 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
   group,
   lang,
   onOpenGroup,
+  onBuyNow,
 }) => {
   const defaultVariant = useMemo(() => {
     if (group.coverVariantId) {
@@ -170,6 +172,20 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
               : `${variantCount} ${colorLabel}`}
           </span>
         </div>
+
+        {onBuyNow && activeVariant ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onBuyNow(activeVariant.id);
+            }}
+            className="mt-1.5 w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-2.5 text-xs font-bold text-white hover:bg-[#15803D] active:scale-[0.98] transition-all"
+          >
+            <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+            <span>Buy Now</span>
+          </button>
+        ) : null}
       </div>
     </div>
   );

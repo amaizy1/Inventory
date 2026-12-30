@@ -18,6 +18,7 @@ interface SearchViewProps {
   lang: LanguageMode;
   onOpenVariant: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
+  onBuyNow?: (variantId: string) => void;
 }
 
 type SearchScope = 'all' | 'numbers' | 'main';
@@ -29,6 +30,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   lang,
   onOpenVariant,
   onOpenMainDesign,
+  onBuyNow,
 }) => {
   const [query, setQuery] = useState('');
   const [colorFilter, setColorFilter] = useState('');
@@ -51,6 +53,27 @@ export const SearchView: React.FC<SearchViewProps> = ({
     return lower === rawQ || lower === needle || lower.replace(/^f-/i, '') === needle;
   };
 
+  const matchesDetails = (d: MainDesignWithDetails['details'], needle: string): boolean => {
+    if (!d) return false;
+    const parts = [
+      ...(d.sizes ?? []),
+      d.fabric,
+      d.bottomFabric,
+      d.stitchType,
+      d.bottomColor,
+      d.fitShape,
+      d.bottomType,
+      d.length,
+      d.sleeveLength,
+      d.netQuantity,
+      d.dupattaFabric,
+      d.neck,
+      d.pattern,
+      d.dupattaColor,
+    ];
+    return parts.some((p) => p && p.toLowerCase().includes(needle));
+  };
+
   const matchingGroups = useMemo(() => {
     if (scope === 'numbers') return [];
     return mainGroups.filter((g) => {
@@ -62,6 +85,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         g.mainDesignCode.toLowerCase().includes(q) ||
         g.title.toLowerCase().includes(q) ||
         g.description.toLowerCase().includes(q) ||
+        matchesDetails(g.details, q) ||
         (g.price !== undefined && String(g.price).includes(q)) ||
         g.variants.some(
           (v) =>
@@ -86,6 +110,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         v.colorName.toLowerCase().includes(q) ||
         v.mainDesign.mainDesignCode.toLowerCase().includes(q) ||
         v.mainDesign.title.toLowerCase().includes(q) ||
+        matchesDetails(v.mainDesign.details, q) ||
         v.notes.toLowerCase().includes(q) ||
         (effectivePrice !== undefined && String(effectivePrice).includes(q))
       );
@@ -278,6 +303,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     lang={lang}
                     onOpenGroup={() => onOpenMainDesign(group.id)}
                     onOpenVariant={onOpenVariant}
+                    onBuyNow={onBuyNow}
                   />
                 ))}
               </div>
@@ -306,6 +332,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     key={variant.id}
                     variant={variant}
                     onClick={() => onOpenVariant(variant.id)}
+                    onBuyNow={onBuyNow}
                   />
                 ))}
               </div>

@@ -1,10 +1,13 @@
 import JSZip from 'jszip';
 import {
   db,
+  getAllOrders,
   getCustomCategories,
+  getSellerWhatsappNumber,
   requestPersistentStorage,
   saveCustomCategories,
   setLastBackupAt,
+  setSellerWhatsappNumber,
 } from '../db/catalogueDb';
 import type {
   BackupManifestPhoto,
@@ -130,11 +133,13 @@ export async function exportZipBackup(
   method: 'shared' | 'downloaded';
 }> {
   onProgress?.('Reading catalogue records...');
-  const [mainDesigns, variants, photos, categories] = await Promise.all([
+  const [mainDesigns, variants, photos, categories, orders, sellerWhatsapp] = await Promise.all([
     db.mainDesigns.toArray(),
     db.variants.toArray(),
     db.photos.toArray(),
     getCustomCategories(),
+    getAllOrders(),
+    getSellerWhatsappNumber(),
   ]);
 
   const variantMap = new Map(variants.map((v) => [v.id, v]));
@@ -179,6 +184,8 @@ export async function exportZipBackup(
     version: 1,
     exportedAt: now,
     categories,
+    sellerWhatsapp: sellerWhatsapp || undefined,
+    orders: orders.length > 0 ? orders : undefined,
     mainDesigns,
     variants,
     photos: manifestPhotos,
@@ -206,11 +213,13 @@ export async function exportJsonBackup(
   method: 'shared' | 'downloaded';
 }> {
   onProgress?.('Reading catalogue records...');
-  const [mainDesigns, variants, photos, categories] = await Promise.all([
+  const [mainDesigns, variants, photos, categories, orders, sellerWhatsapp] = await Promise.all([
     db.mainDesigns.toArray(),
     db.variants.toArray(),
     db.photos.toArray(),
     getCustomCategories(),
+    getAllOrders(),
+    getSellerWhatsappNumber(),
   ]);
 
   const manifestPhotos: BackupManifestPhoto[] = [];
@@ -242,6 +251,8 @@ export async function exportJsonBackup(
     version: 1,
     exportedAt: now,
     categories,
+    sellerWhatsapp: sellerWhatsapp || undefined,
+    orders: orders.length > 0 ? orders : undefined,
     mainDesigns,
     variants,
     photos: manifestPhotos,
@@ -464,6 +475,20 @@ export async function restoreFromParsedBackup(
   if (Array.isArray(payload.categories) && payload.categories.length > 0) {
     const existingCats = mode === 'merge' ? await getCustomCategories() : [];
     await saveCustomCategories([...existingCats, ...payload.categories]);
+  }
+  if (payload.sellerWhatsapp && payload.sellerWhatsapp.trim()) {
+    const existingWa = await getSellerWhatsappNumber();
+    if (mode === 'replace' || !existingWa) {
+      await setSellerWhatsappNumber(payload.sellerWhatsapp.trim());
+    }
+  }
+  if (Array.isArray(payload.orders) && payload.orders.length > 0) {
+    await db.transaction('rw', db.orders, async () => {
+      if (mode === 'replace') {
+        await db.orders.clear();
+      }
+      await db.orders.bulkPut(payload.orders!);
+    });
   }
 
   void requestPersistentStorage();

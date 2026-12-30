@@ -3,8 +3,11 @@ import type {
   AppMeta,
   DesignPhoto,
   DesignVariant,
+  GarmentDetails,
   LanguageMode,
   MainDesign,
+  OrderRecord,
+  OrderStatus,
 } from '../types/catalogue';
 import {
   compressImageFile,
@@ -20,6 +23,7 @@ export class GarmentCatalogueDB extends Dexie {
   variants!: Table<DesignVariant, string>;
   photos!: Table<DesignPhoto, string>;
   meta!: Table<AppMeta, string>;
+  orders!: Table<OrderRecord, string>;
 
   constructor() {
     super('GarmentCatalogueDB');
@@ -29,6 +33,13 @@ export class GarmentCatalogueDB extends Dexie {
       variants: 'id, mainDesignId, designNumber, colorName, createdAt',
       photos: 'id, variantId, mainDesignId, sortOrder, createdAt',
       meta: 'key',
+    });
+    this.version(2).stores({
+      mainDesigns: 'id, mainDesignCode, createdAt, updatedAt',
+      variants: 'id, mainDesignId, designNumber, colorName, createdAt',
+      photos: 'id, variantId, mainDesignId, sortOrder, createdAt',
+      meta: 'key',
+      orders: 'id, createdAt, status, designNumber',
     });
   }
 }
@@ -225,6 +236,7 @@ export async function createMainDesignWithVariants(input: {
   description?: string;
   category?: string;
   price?: number;
+  details?: GarmentDetails;
   variants: NewVariantInput[];
 }): Promise<string> {
   const code = input.mainDesignCode.trim();
@@ -274,6 +286,7 @@ export async function createMainDesignWithVariants(input: {
     description: (input.description ?? '').trim(),
     category: (input.category ?? '').trim() || undefined,
     price: input.price,
+    details: input.details,
     createdAt: now,
     updatedAt: now,
   };
@@ -436,6 +449,7 @@ export async function updateMainDesign(
     description: string;
     category?: string;
     price?: number;
+    details?: GarmentDetails;
   },
 ): Promise<void> {
   const code = updates.mainDesignCode.trim();
@@ -449,6 +463,7 @@ export async function updateMainDesign(
     description: updates.description.trim(),
     category: (updates.category ?? '').trim() || undefined,
     price: updates.price,
+    details: updates.details,
     updatedAt: new Date().toISOString(),
   });
 }
@@ -646,4 +661,58 @@ export async function saveCustomCategories(categories: string[]): Promise<void> 
     unique.push(clean);
   }
   await db.meta.put({ key: 'custom_categories_v1', value: JSON.stringify(unique) });
+}
+
+export async function getSellerWhatsappNumber(): Promise<string> {
+  try {
+    const entry = await db.meta.get('seller_whatsapp_v1');
+    return entry?.value ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export async function setSellerWhatsappNumber(rawNumber: string): Promise<void> {
+  await db.meta.put({ key: 'seller_whatsapp_v1', value: rawNumber.trim() });
+}
+
+export async function saveOrderRecord(order: Omit<OrderRecord, 'id' | 'createdAt' | 'updatedAt' | 'status'>): Promise<OrderRecord> {
+  if (!db.isOpen()) await db.open();
+  const now = new Date().toISOString();
+  const record: OrderRecord = {
+    ...order,
+    id: createId(),
+    status: 'pending_confirmation',
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.orders.put(record);
+  return record;
+}
+
+export async function updateOrderRecord(
+  id: string,
+  patch: Partial<Omit<OrderRecord, 'id' | 'createdAt'>>,
+): Promise<void> {
+  await db.orders.update(id, {
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function updateOrderStatus(id: string, status: OrderStatus): Promise<void> {
+  await db.orders.update(id, {
+    status,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function deleteOrderRecord(id: string): Promise<void> {
+  await db.orders.delete(id);
+}
+
+export async function getAllOrders(): Promise<OrderRecord[]> {
+  if (!db.isOpen()) await db.open();
+  const list = await db.orders.toArray();
+  return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

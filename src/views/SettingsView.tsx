@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Archive,
+  Check,
   CheckCircle2,
   Database,
   Download,
   FileJson,
   HardDrive,
+  MessageCircle,
   Share2,
   ShieldCheck,
   Trash2,
@@ -15,8 +17,9 @@ import {
   clearAllCatalogueData,
   getLastBackupAt,
   setLanguagePreference,
+  setSellerWhatsappNumber,
 } from '../db/catalogueDb';
-import type { LanguageMode } from '../types/catalogue';
+import type { LanguageMode, OrderRecord, VariantWithDetails } from '../types/catalogue';
 import {
   canShareBackupFiles,
   exportJsonBackup,
@@ -27,8 +30,10 @@ import {
 } from '../utils/backup';
 import { t } from '../utils/i18n';
 import { formatBytes, formatShortDate } from '../utils/imageUtils';
+import { digitsOnly, isValidMobileNumber } from '../utils/whatsapp';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { OrderHistorySection } from '../components/OrderHistorySection';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 
 interface SettingsViewProps {
@@ -36,6 +41,10 @@ interface SettingsViewProps {
   variantCount: number;
   photoCount: number;
   photoBytes: number;
+  orders: OrderRecord[];
+  variantById: Map<string, VariantWithDetails>;
+  sellerWhatsapp: string;
+  onSellerWhatsappChange: (num: string) => void;
   lang: LanguageMode;
   onChangeLang: (lang: LanguageMode) => void;
   onNotify: (message: string) => void;
@@ -47,6 +56,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   variantCount,
   photoCount,
   photoBytes,
+  orders,
+  variantById,
+  sellerWhatsapp,
+  onSellerWhatsappChange,
   lang,
   onChangeLang,
   onNotify,
@@ -62,8 +75,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pendingRestore, setPendingRestore] = useState<ParsedBackup | null>(null);
   const [pendingFileName, setPendingFileName] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [waInput, setWaInput] = useState(sellerWhatsapp);
+  const [waError, setWaError] = useState<string | null>(null);
+  const [savingWa, setSavingWa] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setWaInput(sellerWhatsapp);
+  }, [sellerWhatsapp]);
 
   useEffect(() => {
     const loadMeta = async () => {
@@ -180,6 +200,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onNotify('All catalogue data cleared from this device.');
   };
 
+  const handleSaveWhatsapp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = digitsOnly(waInput);
+    if (!cleaned) {
+      setWaError('Enter a 10-digit WhatsApp number (with or without country code).');
+      return;
+    }
+    if (!isValidMobileNumber(cleaned)) {
+      setWaError('Enter a valid 10-digit mobile number (e.g. 9876543210).');
+      return;
+    }
+    setSavingWa(true);
+    setWaError(null);
+    try {
+      await setSellerWhatsappNumber(cleaned);
+      onSellerWhatsappChange(cleaned);
+      onNotify('Seller WhatsApp number saved.');
+    } catch (err) {
+      setWaError(err instanceof Error ? err.message : 'Unable to save WhatsApp number.');
+    } finally {
+      setSavingWa(false);
+    }
+  };
+
   const usedPct =
     quotaBytes && quotaBytes > 0
       ? Math.min(100, Math.max(photoBytes > 0 ? 1 : 0, ((usageBytes ?? photoBytes) / quotaBytes) * 100))
@@ -193,6 +237,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>{busyMessage}</span>
         </div>
       ) : null}
+
+      {/* Seller WhatsApp Number for Buy Now Orders */}
+      <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-3.5">
+        <div>
+          <h2 className="text-sm font-bold text-[#14161A] flex items-center gap-2">
+            <MessageCircle className="h-4 w-4 text-[#16A34A]" />
+            <span>Seller WhatsApp Number</span>
+          </h2>
+          <p className="mt-1 text-xs text-[#7F8594]">
+            Customer Buy Now orders will open WhatsApp addressed to this number. Include country
+            code or enter a 10-digit Indian number.
+          </p>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveWhatsapp(e)} className="space-y-2.5">
+          <div className="flex gap-2">
+            <input
+              type="tel"
+              inputMode="tel"
+              value={waInput}
+              onChange={(e) => {
+                setWaInput(e.target.value.replace(/[^0-9+\s-]/g, ''));
+                setWaError(null);
+              }}
+              placeholder="e.g. 9876543210 or 919876543210"
+              className="flex-1 min-h-[46px] rounded-xl border border-[#D4D7DF] px-3.5 font-mono text-sm font-semibold text-[#14161A] placeholder:font-sans placeholder:font-normal placeholder:text-[#8A8F9B] focus:border-[#16A34A] focus:outline-none focus:ring-2 focus:ring-[#16A34A]/15"
+            />
+            <button
+              type="submit"
+              disabled={savingWa}
+              className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#16A34A] px-4 text-sm font-semibold text-white hover:bg-[#15803D] disabled:opacity-50 transition-colors"
+            >
+              <Check className="h-4 w-4" />
+              <span>Save</span>
+            </button>
+          </div>
+          {waError ? (
+            <p className="text-xs font-medium text-[#B91C1C]">{waError}</p>
+          ) : sellerWhatsapp ? (
+            <p className="flex items-center gap-1.5 text-xs font-medium text-[#047857]">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Configured: +{sellerWhatsapp.length === 10 ? `91 ${sellerWhatsapp}` : sellerWhatsapp}</span>
+            </p>
+          ) : (
+            <p className="text-xs text-[#B45309]">
+              Not configured yet. Set this number before sharing orders on WhatsApp.
+            </p>
+          )}
+        </form>
+      </section>
+
+      {/* Order History */}
+      <OrderHistorySection
+        orders={orders}
+        variantById={variantById}
+        sellerWhatsapp={sellerWhatsapp}
+        onNotify={onNotify}
+      />
 
       {/* Language */}
       <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-3">
