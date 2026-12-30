@@ -11,6 +11,7 @@ import type {
   MainDesign,
 } from '../types/catalogue';
 import { COLOR_PRESETS, guessColorHex } from '../utils/colors';
+import type { CategoryDefinition } from '../utils/categories';
 import { t } from '../utils/i18n';
 import {
   compressImageFile,
@@ -43,6 +44,8 @@ interface AddDesignSheetProps {
   open: boolean;
   initialMode?: 'new' | 'existing';
   initialMainDesignId?: string;
+  initialCategory?: string;
+  categories?: CategoryDefinition[];
   existingMainDesigns: MainDesign[];
   existingVariants: DesignVariant[];
   lang: LanguageMode;
@@ -77,6 +80,8 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
   open,
   initialMode = 'new',
   initialMainDesignId,
+  initialCategory,
+  categories = [],
   existingMainDesigns,
   existingVariants,
   lang,
@@ -86,6 +91,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
   const [mode, setMode] = useState<'new' | 'existing'>(initialMode);
   const [mainDesignCode, setMainDesignCode] = useState('');
   const [mainPriceInput, setMainPriceInput] = useState('');
+  const [category, setCategory] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [selectedMainId, setSelectedMainId] = useState('');
@@ -118,6 +124,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
       setMode(effectiveMode);
       setMainDesignCode(suggestNextMainCode(existingMainDesigns));
       setMainPriceInput('');
+      setCategory(initialCategory ?? '');
       setTitle('');
       setDescription('');
       setSelectedMainId(
@@ -133,7 +140,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [open, initialMode, initialMainDesignId, existingMainDesigns]);
+  }, [open, initialMode, initialMainDesignId, initialCategory, existingMainDesigns]);
 
   const existingMainById = useMemo(
     () => new Map(existingMainDesigns.map((m) => [m.id, m])),
@@ -356,6 +363,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
             mainDesignCode: mainDesignCode.trim(),
             title: title.trim(),
             description: description.trim(),
+            category: category.trim() || undefined,
             price: defaultMainPrice,
             variants: payloadVariants,
           });
@@ -512,17 +520,36 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                   </p>
                 ) : null}
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#555963] mb-1">
-                    {t('mainDesignTitleLabel', lang)}
-                  </label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Cotton-Silk Embroidered Kurta"
-                    className="w-full min-h-[42px] rounded-xl border border-[#D4D7DF] px-3 text-sm text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
-                  />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#555963] mb-1">
+                      {t('mainDesignTitleLabel', lang)}
+                    </label>
+                    <input
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="e.g. Cotton Kurti"
+                      className="w-full min-h-[42px] rounded-xl border border-[#D4D7DF] px-3 text-sm text-[#14161A] placeholder:text-[#9AA0AE] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#555963] mb-1">
+                      {t('categoryLabel', lang)}
+                    </label>
+                    <select
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                      className="w-full min-h-[42px] rounded-xl border border-[#D4D7DF] bg-white px-2.5 text-sm text-[#14161A] focus:border-[#1D2B4F] focus:outline-none focus:ring-2 focus:ring-[#1D2B4F]/20"
+                    >
+                      <option value="">None</option>
+                      {categories.map((cat) => (
+                        <option key={cat.name} value={cat.name}>
+                          {lang === 'hi' ? cat.hi : cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 <div>

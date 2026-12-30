@@ -139,6 +139,7 @@ export async function createMainDesignWithVariants(input: {
   mainDesignCode: string;
   title?: string;
   description?: string;
+  category?: string;
   price?: number;
   variants: NewVariantInput[];
 }): Promise<string> {
@@ -187,6 +188,7 @@ export async function createMainDesignWithVariants(input: {
     mainDesignCode: code,
     title: (input.title ?? '').trim(),
     description: (input.description ?? '').trim(),
+    category: (input.category ?? '').trim() || undefined,
     price: input.price,
     createdAt: now,
     updatedAt: now,
@@ -307,7 +309,13 @@ export async function addVariantsToMainDesign(
 
 export async function updateMainDesign(
   id: string,
-  updates: { mainDesignCode: string; title: string; description: string; price?: number },
+  updates: {
+    mainDesignCode: string;
+    title: string;
+    description: string;
+    category?: string;
+    price?: number;
+  },
 ): Promise<void> {
   const code = updates.mainDesignCode.trim();
   if (!code) throw new Error('Main Design ID is required.');
@@ -318,6 +326,7 @@ export async function updateMainDesign(
     mainDesignCode: code,
     title: updates.title.trim(),
     description: updates.description.trim(),
+    category: (updates.category ?? '').trim() || undefined,
     price: updates.price,
     updatedAt: new Date().toISOString(),
   });
@@ -468,4 +477,32 @@ export async function getLastBackupAt(): Promise<string | null> {
 
 export async function setLastBackupAt(iso: string): Promise<void> {
   await db.meta.put({ key: 'lastBackupAt', value: iso });
+}
+
+export async function getCustomCategories(): Promise<string[]> {
+  try {
+    const entry = await db.meta.get('custom_categories_v1');
+    if (!entry?.value) return [];
+    const parsed = JSON.parse(entry.value);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((c): c is string => typeof c === 'string' && c.trim().length > 0);
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return [];
+}
+
+export async function saveCustomCategories(categories: string[]): Promise<void> {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of categories) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(clean);
+  }
+  await db.meta.put({ key: 'custom_categories_v1', value: JSON.stringify(unique) });
 }

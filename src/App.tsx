@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Grid3X3,
   Home,
+  LayoutGrid,
   Plus,
   Search,
   Settings,
@@ -11,7 +12,9 @@ import {
 import {
   db,
   ensureInitialSeed,
+  getCustomCategories,
   getLanguagePreference,
+  saveCustomCategories,
   setLanguagePreference,
 } from './db/catalogueDb';
 import { useOnlineStatus } from './hooks/usePWAInstall';
@@ -23,11 +26,13 @@ import type {
   NavTab,
   VariantWithDetails,
 } from './types/catalogue';
+import { buildCategoryList } from './utils/categories';
 import { t } from './utils/i18n';
 import { getPhotoBlob } from './utils/imageUtils';
 import { AddDesignSheet } from './components/AddDesignSheet';
 import { MainDesignDetailSheet } from './components/MainDesignDetailSheet';
 import { VariantDetailSheet } from './components/VariantDetailSheet';
+import { CategoriesView } from './views/CategoriesView';
 import { DesignsView } from './views/DesignsView';
 import { HomeView } from './views/HomeView';
 import { SearchView } from './views/SearchView';
@@ -38,12 +43,14 @@ interface AppHistoryState {
   tab: NavTab;
   designsViewMode: DesignsViewMode;
   designsColorFilter: string;
+  designsCategoryFilter: string;
   selectedMainId: string | null;
   selectedVariantId: string | null;
   lightboxOpen: boolean;
   addSheetOpen: boolean;
   addSheetMode: 'new' | 'existing';
   addSheetMainId?: string;
+  addSheetCategory?: string;
   depth: number;
 }
 
@@ -54,13 +61,16 @@ export default function App() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [lang, setLang] = useState<LanguageMode>('en');
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [designsViewMode, setDesignsViewMode] = useState<DesignsViewMode>('numbers');
   const [designsColorFilter, setDesignsColorFilter] = useState('');
+  const [designsCategoryFilter, setDesignsCategoryFilter] = useState('');
 
   // Sheets & modals
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [addSheetMode, setAddSheetMode] = useState<'new' | 'existing'>('new');
   const [addSheetMainId, setAddSheetMainId] = useState<string | undefined>(undefined);
+  const [addSheetCategory, setAddSheetCategory] = useState<string | undefined>(undefined);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [selectedMainId, setSelectedMainId] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -71,12 +81,14 @@ export default function App() {
     tab: 'home',
     designsViewMode: 'numbers',
     designsColorFilter: '',
+    designsCategoryFilter: '',
     selectedMainId: null,
     selectedVariantId: null,
     lightboxOpen: false,
     addSheetOpen: false,
     addSheetMode: 'new',
     addSheetMainId: undefined,
+    addSheetCategory: undefined,
   });
 
   // Toast feedback
@@ -92,23 +104,27 @@ export default function App() {
       tab: activeTab,
       designsViewMode,
       designsColorFilter,
+      designsCategoryFilter,
       selectedMainId,
       selectedVariantId,
       lightboxOpen,
       addSheetOpen,
       addSheetMode,
       addSheetMainId,
+      addSheetCategory,
     };
   }, [
     activeTab,
     designsViewMode,
     designsColorFilter,
+    designsCategoryFilter,
     selectedMainId,
     selectedVariantId,
     lightboxOpen,
     addSheetOpen,
     addSheetMode,
     addSheetMainId,
+    addSheetCategory,
   ]);
 
   const applyNavState = useCallback((state: Omit<AppHistoryState, '__gdc' | 'depth'>) => {
@@ -116,12 +132,14 @@ export default function App() {
     setActiveTab(state.tab);
     setDesignsViewMode(state.designsViewMode);
     setDesignsColorFilter(state.designsColorFilter);
+    setDesignsCategoryFilter(state.designsCategoryFilter);
     setSelectedMainId(state.selectedMainId);
     setSelectedVariantId(state.selectedVariantId);
     setLightboxOpen(state.lightboxOpen);
     setAddSheetOpen(state.addSheetOpen);
     setAddSheetMode(state.addSheetMode);
     setAddSheetMainId(state.addSheetMainId);
+    setAddSheetCategory(state.addSheetCategory);
   }, []);
 
   const pushNavState = useCallback(
@@ -181,12 +199,14 @@ export default function App() {
         tab: existing.tab ?? 'home',
         designsViewMode: existing.designsViewMode ?? 'numbers',
         designsColorFilter: existing.designsColorFilter ?? '',
+        designsCategoryFilter: existing.designsCategoryFilter ?? '',
         selectedMainId: existing.selectedMainId ?? null,
         selectedVariantId: existing.selectedVariantId ?? null,
         lightboxOpen: Boolean(existing.lightboxOpen),
         addSheetOpen: Boolean(existing.addSheetOpen),
         addSheetMode: existing.addSheetMode ?? 'new',
         addSheetMainId: existing.addSheetMainId,
+        addSheetCategory: existing.addSheetCategory,
       });
     } else {
       depthRef.current = 0;
@@ -210,12 +230,14 @@ export default function App() {
           tab: state.tab ?? 'home',
           designsViewMode: state.designsViewMode ?? 'numbers',
           designsColorFilter: state.designsColorFilter ?? '',
+          designsCategoryFilter: state.designsCategoryFilter ?? '',
           selectedMainId: state.selectedMainId ?? null,
           selectedVariantId: state.selectedVariantId ?? null,
           lightboxOpen: Boolean(state.lightboxOpen),
           addSheetOpen: Boolean(state.addSheetOpen),
           addSheetMode: state.addSheetMode ?? 'new',
           addSheetMainId: state.addSheetMainId,
+          addSheetCategory: state.addSheetCategory,
         });
       }
     };
@@ -250,9 +272,13 @@ export default function App() {
     (async () => {
       try {
         await ensureInitialSeed();
-        const savedLang = await getLanguagePreference();
+        const [savedLang, savedCats] = await Promise.all([
+          getLanguagePreference(),
+          getCustomCategories(),
+        ]);
         if (!cancelled) {
           setLang(savedLang);
+          setCustomCategories(savedCats);
           setDbError(null);
         }
       } catch (err) {
@@ -370,11 +396,31 @@ export default function App() {
     ? (groupById.get(activeVariant.mainDesign.id)?.variants ?? [activeVariant])
     : [];
 
-  const openAddNew = () => {
+  const categories = useMemo(() => {
+    const usedCats = safeMainDesigns.map((m) => m.category ?? '').filter(Boolean);
+    return buildCategoryList(customCategories, usedCats);
+  }, [customCategories, safeMainDesigns]);
+
+  const handleCreateCategory = async (name: string) => {
+    const next = [...customCategories, name.trim()];
+    setCustomCategories(next);
+    await saveCustomCategories(next);
+    notify(`Added category "${name.trim()}".`);
+  };
+
+  const handleDeleteCustomCategory = async (name: string) => {
+    const next = customCategories.filter((c) => c.toLowerCase() !== name.trim().toLowerCase());
+    setCustomCategories(next);
+    await saveCustomCategories(next);
+    notify(`Removed category "${name}".`);
+  };
+
+  const openAddNew = (presetCategory?: string) => {
     pushNavState({
       addSheetOpen: true,
       addSheetMode: 'new',
       addSheetMainId: undefined,
+      addSheetCategory: presetCategory,
       lightboxOpen: false,
     });
   };
@@ -384,6 +430,7 @@ export default function App() {
       addSheetOpen: true,
       addSheetMode: safeMainDesigns.length > 0 ? 'existing' : 'new',
       addSheetMainId: mainDesignId,
+      addSheetCategory: undefined,
       lightboxOpen: false,
     });
   };
@@ -412,6 +459,7 @@ export default function App() {
 
   const navItems: { id: NavTab; label: string; icon: typeof Home }[] = [
     { id: 'home', label: t('navHome', lang, true), icon: Home },
+    { id: 'categories', label: t('navCategories', lang, true), icon: LayoutGrid },
     { id: 'designs', label: t('navDesigns', lang, true), icon: Grid3X3 },
     { id: 'search', label: t('navSearch', lang, true), icon: Search },
     { id: 'settings', label: t('navSettings', lang, true), icon: Settings },
@@ -419,7 +467,9 @@ export default function App() {
 
   const handleNavigate = (
     tab: NavTab,
-    extra?: Partial<Pick<AppHistoryState, 'designsViewMode' | 'designsColorFilter'>>,
+    extra?: Partial<
+      Pick<AppHistoryState, 'designsViewMode' | 'designsColorFilter' | 'designsCategoryFilter'>
+    >,
   ) => {
     const hasOverlayOpen =
       navStateRef.current.addSheetOpen ||
@@ -428,10 +478,13 @@ export default function App() {
       navStateRef.current.lightboxOpen;
     const targetMode = extra?.designsViewMode ?? navStateRef.current.designsViewMode;
     const targetColor = extra?.designsColorFilter ?? navStateRef.current.designsColorFilter;
+    const targetCategory =
+      extra?.designsCategoryFilter ?? navStateRef.current.designsCategoryFilter;
     const isSameTab =
       navStateRef.current.tab === tab &&
       navStateRef.current.designsViewMode === targetMode &&
       navStateRef.current.designsColorFilter === targetColor &&
+      navStateRef.current.designsCategoryFilter === targetCategory &&
       !hasOverlayOpen;
 
     if (!isSameTab) {
@@ -439,6 +492,7 @@ export default function App() {
         tab,
         designsViewMode: targetMode,
         designsColorFilter: targetColor,
+        designsCategoryFilter: targetCategory,
         selectedMainId: null,
         selectedVariantId: null,
         lightboxOpen: false,
@@ -487,7 +541,7 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={openAddNew}
+              onClick={() => openAddNew()}
               className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1D2B4F] px-4 text-xs font-semibold text-white hover:bg-[#15203B] whitespace-nowrap shrink-0 transition-colors"
             >
               <Plus className="h-4 w-4" />
@@ -528,7 +582,7 @@ export default function App() {
                 totalPhotoBytes={totalPhotoBytes}
                 availableColors={availableColors}
                 lang={lang}
-                onAddNew={openAddNew}
+                onAddNew={() => openAddNew()}
                 onAddColorExisting={() => openAddColor()}
                 onOpenVariant={openVariantSheet}
                 onOpenMainDesign={openMainDesignSheet}
@@ -536,14 +590,43 @@ export default function App() {
                   handleNavigate('designs', {
                     designsViewMode: 'numbers',
                     designsColorFilter: colorName,
+                    designsCategoryFilter: '',
                   });
                 }}
                 onViewAllDesigns={(mode) => {
                   handleNavigate('designs', {
                     designsViewMode: mode,
                     designsColorFilter: '',
+                    designsCategoryFilter: '',
                   });
                 }}
+              />
+            ) : null}
+
+            {activeTab === 'categories' ? (
+              <CategoriesView
+                categories={categories}
+                mainGroups={mainGroups}
+                availableColors={availableColors}
+                lang={lang}
+                onOpenMainDesign={openMainDesignSheet}
+                onFilterDesignsByCategory={(catName) => {
+                  handleNavigate('designs', {
+                    designsViewMode: 'grouped',
+                    designsCategoryFilter: catName,
+                    designsColorFilter: '',
+                  });
+                }}
+                onFilterDesignsByColor={(colorName) => {
+                  handleNavigate('designs', {
+                    designsViewMode: 'numbers',
+                    designsColorFilter: colorName,
+                    designsCategoryFilter: '',
+                  });
+                }}
+                onAddDesignInCategory={(catName) => openAddNew(catName)}
+                onCreateCategory={handleCreateCategory}
+                onDeleteCustomCategory={handleDeleteCustomCategory}
               />
             ) : null}
 
@@ -554,12 +637,14 @@ export default function App() {
                 availableColors={availableColors}
                 viewMode={designsViewMode}
                 selectedColor={designsColorFilter}
+                selectedCategory={designsCategoryFilter}
                 lang={lang}
                 onChangeViewMode={(mode) => replaceNavState({ designsViewMode: mode })}
                 onChangeColor={(color) => replaceNavState({ designsColorFilter: color })}
+                onChangeCategory={(cat) => replaceNavState({ designsCategoryFilter: cat })}
                 onOpenVariant={openVariantSheet}
                 onOpenMainDesign={openMainDesignSheet}
-                onAddNew={openAddNew}
+                onAddNew={() => openAddNew(designsCategoryFilter || undefined)}
               />
             ) : null}
 
@@ -583,19 +668,22 @@ export default function App() {
                 lang={lang}
                 onChangeLang={setLang}
                 onNotify={notify}
-                onDataChanged={() => setRefreshTick((n) => n + 1)}
+                onDataChanged={() => {
+                  setRefreshTick((n) => n + 1);
+                  void getCustomCategories().then(setCustomCategories);
+                }}
               />
             ) : null}
           </>
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Navigation (Home, Designs, Search, Settings) */}
+      {/* Mobile Fixed Bottom Navigation (Home, Categories, Designs, Search, Settings) */}
       <nav
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E5EB] pb-safe"
       >
-        <div className="grid grid-cols-4 h-16 items-center">
+        <div className="grid grid-cols-5 h-16 items-center">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -610,7 +698,7 @@ export default function App() {
                 aria-current={active ? 'page' : undefined}
               >
                 <Icon className={`h-5 w-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.8]'}`} />
-                <span className={`mt-1 text-[11px] leading-none whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
+                <span className={`mt-1 text-[10px] leading-none whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
                   {item.label}
                 </span>
               </button>
@@ -662,6 +750,7 @@ export default function App() {
       {/* Full-Height Main Design Detail View */}
       <MainDesignDetailSheet
         group={activeGroup}
+        categories={categories}
         lang={lang}
         onClose={() => goBackOrFallback({ selectedMainId: null })}
         onOpenVariant={openVariantSheet}
@@ -674,6 +763,8 @@ export default function App() {
         open={addSheetOpen}
         initialMode={addSheetMode}
         initialMainDesignId={addSheetMainId}
+        initialCategory={addSheetCategory}
+        categories={categories}
         existingMainDesigns={safeMainDesigns}
         existingVariants={safeVariants}
         lang={lang}

@@ -8,6 +8,7 @@ import type {
   VariantWithDetails,
 } from '../types/catalogue';
 import { t } from '../utils/i18n';
+import { useInfiniteSlice } from '../hooks/useInfiniteSlice';
 import { ColorDot } from '../components/ColorDot';
 import { MainDesignCard } from '../components/MainDesignCard';
 import { VariantCard } from '../components/VariantCard';
@@ -18,9 +19,11 @@ interface DesignsViewProps {
   availableColors: { name: string; hex: string; count: number }[];
   viewMode: DesignsViewMode;
   selectedColor: string;
+  selectedCategory?: string;
   lang: LanguageMode;
   onChangeViewMode: (mode: DesignsViewMode) => void;
   onChangeColor: (color: string) => void;
+  onChangeCategory?: (category: string) => void;
   onOpenVariant: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
   onAddNew: () => void;
@@ -32,9 +35,11 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
   availableColors,
   viewMode,
   selectedColor,
+  selectedCategory = '',
   lang,
   onChangeViewMode,
   onChangeColor,
+  onChangeCategory,
   onOpenVariant,
   onOpenMainDesign,
   onAddNew,
@@ -43,10 +48,12 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
 
   const filteredVariants = useMemo(() => {
     const colorKey = selectedColor.trim().toLowerCase();
-    const list =
-      colorKey === ''
-        ? [...allVariants]
-        : allVariants.filter((v) => v.colorName.trim().toLowerCase() === colorKey);
+    const catKey = selectedCategory.trim().toLowerCase();
+    const list = allVariants.filter((v) => {
+      if (colorKey && v.colorName.trim().toLowerCase() !== colorKey) return false;
+      if (catKey && (v.mainDesign.category ?? '').trim().toLowerCase() !== catKey) return false;
+      return true;
+    });
 
     list.sort((a, b) => {
       switch (sortBy) {
@@ -76,14 +83,18 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
       }
     });
     return list;
-  }, [allVariants, selectedColor, sortBy]);
+  }, [allVariants, selectedColor, selectedCategory, sortBy]);
 
   const filteredGroups = useMemo(() => {
     const colorKey = selectedColor.trim().toLowerCase();
+    const catKey = selectedCategory.trim().toLowerCase();
+    const catFiltered = catKey
+      ? mainGroups.filter((g) => (g.category ?? '').trim().toLowerCase() === catKey)
+      : [...mainGroups];
     const groups =
       colorKey === ''
-        ? [...mainGroups]
-        : mainGroups
+        ? catFiltered
+        : catFiltered
             .map((g) => ({
               ...g,
               variants: g.variants.filter((v) => v.colorName.trim().toLowerCase() === colorKey),
@@ -109,7 +120,19 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
       }
     });
     return groups;
-  }, [mainGroups, selectedColor, sortBy]);
+  }, [mainGroups, selectedColor, selectedCategory, sortBy]);
+
+  const activeTotal = viewMode === 'numbers' ? filteredVariants.length : filteredGroups.length;
+  const resetKey = `${viewMode}|${selectedColor}|${selectedCategory}|${sortBy}`;
+  const { visibleCount, hasMore, sentinelRef, loadMore, remaining } = useInfiniteSlice({
+    total: activeTotal,
+    initialCount: 20,
+    step: 20,
+    resetKey,
+  });
+
+  const visibleVariants = filteredVariants.slice(0, visibleCount);
+  const visibleGroups = filteredGroups.slice(0, visibleCount);
 
   return (
     <div className="space-y-4 pb-8">
@@ -166,6 +189,20 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Active Category Filter Chip (when opened from Categories) */}
+      {selectedCategory && onChangeCategory ? (
+        <div className="flex items-center gap-2 px-1">
+          <button
+            type="button"
+            onClick={() => onChangeCategory('')}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#EEF2FF] border border-[#1D2B4F]/25 px-3 text-xs font-semibold text-[#1D2B4F]"
+          >
+            <span>Category: {selectedCategory}</span>
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
+      ) : null}
 
       {/* Color Filter Strip */}
       {availableColors.length > 0 ? (
@@ -224,7 +261,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-0.5">
-            {filteredVariants.map((variant) => (
+            {visibleVariants.map((variant) => (
               <VariantCard
                 key={variant.id}
                 variant={variant}
@@ -239,7 +276,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-0.5">
-          {filteredGroups.map((group) => (
+          {visibleGroups.map((group) => (
             <MainDesignCard
               key={group.id}
               group={group}
@@ -250,6 +287,19 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
           ))}
         </div>
       )}
+
+      {/* E-commerce style infinite scroll trigger */}
+      {hasMore ? (
+        <div ref={sentinelRef} className="flex flex-col items-center justify-center py-5 gap-2">
+          <button
+            type="button"
+            onClick={loadMore}
+            className="min-h-[40px] rounded-xl border border-[#D4D7DF] bg-white px-5 text-xs font-semibold text-[#1D2B4F] hover:bg-[#F3F4F8] transition-colors tabular-nums"
+          >
+            Load more ({remaining} left)
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 };

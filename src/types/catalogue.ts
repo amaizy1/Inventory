@@ -1,6 +1,6 @@
 export type LanguageMode = 'en' | 'hi' | 'both';
 
-export type NavTab = 'home' | 'designs' | 'search' | 'settings';
+export type NavTab = 'home' | 'categories' | 'designs' | 'search' | 'settings';
 
 export type DesignsViewMode = 'numbers' | 'grouped';
 
@@ -18,6 +18,7 @@ export interface MainDesign {
   mainDesignCode: string;
   title: string;
   description: string;
+  category?: string;
   price?: number;
   coverVariantId?: string;
   createdAt: string;
@@ -86,6 +87,7 @@ export interface BackupPayload {
   format: 'garment-design-catalogue-backup';
   version: 1;
   exportedAt: string;
+  categories?: string[];
   mainDesigns: MainDesign[];
   variants: DesignVariant[];
   photos: BackupManifestPhoto[];

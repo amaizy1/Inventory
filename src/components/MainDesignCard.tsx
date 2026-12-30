@@ -42,10 +42,6 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
   }, [group.variants, selectedVariantId, defaultVariant]);
 
   const displayNumber = activeVariant?.designNumber || group.mainDesignCode;
-  const showMainCodeHint =
-    Boolean(activeVariant?.designNumber) &&
-    activeVariant!.designNumber.trim().toLowerCase() !==
-      group.mainDesignCode.trim().toLowerCase();
 
   // Show active color's price, or fall back to main design price / lowest variant price
   const priceText = useMemo(() => {
@@ -69,6 +65,7 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
 
   const colorLabel =
     variantCount === 1 ? t('colorCount', lang, true) : t('colorsCount', lang, true);
+  const metaText = group.title ? group.title : `${variantCount} ${colorLabel}`;
 
   return (
     <div className="group flex flex-col text-left rounded-md bg-white border border-[#E4E5EB] overflow-hidden transition-transform duration-150 hover:border-[#C7CAD4]">
@@ -111,72 +108,50 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
             </span>
           ) : (
             <span className="text-[11px] font-medium text-[#7F8594] tabular-nums shrink-0">
-              {variantCount} {colorLabel}
+              {metaText}
             </span>
           )}
         </button>
 
-        <div className="flex items-center justify-between gap-1.5 min-w-0">
-          {visibleSwatches.length > 0 ? (
-            <div className="flex items-center gap-1 min-w-0 shrink-0">
-              {visibleSwatches.map((variant) => {
-                const isSelected = activeVariant?.id === variant.id;
-                return (
-                  <button
-                    key={variant.id}
-                    type="button"
-                    aria-label={`${variant.colorName} (${variant.designNumber})`}
-                    title={`${variant.colorName} · ${variant.designNumber}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedVariantId(variant.id);
-                    }}
-                    className={`h-3.5 w-3.5 rounded-full shrink-0 transition-transform ${
-                      isSelected
-                        ? 'ring-[1.5px] ring-[#1D2B4F] ring-offset-1 scale-105'
-                        : 'border border-black/15 hover:scale-110'
-                    }`}
-                    style={{ backgroundColor: variant.colorHex || '#94A3B8' }}
-                  />
-                );
-              })}
-              {extraCount > 0 ? (
-                <span className="text-[10px] font-semibold text-[#7F8594] tabular-nums shrink-0 ml-0.5">
-                  +{extraCount}
-                </span>
-              ) : null}
-            </div>
-          ) : (
-            <span className="text-[12px] text-[#7F8594] truncate">
-              {group.title || 'No colors'}
-            </span>
-          )}
-
-          {showMainCodeHint ? (
-            <span className="font-mono text-[11px] font-medium text-[#7F8594] tabular-nums truncate min-w-0 text-right">
-              {group.mainDesignCode}
-            </span>
-          ) : priceText ? (
-            <span className="text-[11px] font-medium text-[#7F8594] tabular-nums truncate min-w-0 text-right">
-              {group.title ? group.title : `${variantCount} ${colorLabel}`}
-            </span>
-          ) : group.title ? (
-            <span className="text-[11px] font-medium text-[#7F8594] truncate min-w-0 text-right">
-              {group.title}
-            </span>
-          ) : null}
-        </div>
-
-        {activeVariant ? (
-          <div className="flex items-center justify-between gap-1.5 min-w-0 text-[11px] text-[#555963] leading-tight">
-            <span className="truncate font-medium">{activeVariant.colorName}</span>
-            {showMainCodeHint ? (
-              <span className="text-[#7F8594] truncate shrink-0">
-                {group.title ? group.title : `${variantCount} ${colorLabel}`}
+        {visibleSwatches.length > 0 ? (
+          <div className="flex items-center gap-1.5 min-w-0">
+            {visibleSwatches.map((variant) => {
+              const isSelected = activeVariant?.id === variant.id;
+              return (
+                <button
+                  key={variant.id}
+                  type="button"
+                  aria-label={`${variant.colorName} (${variant.designNumber})`}
+                  title={`${variant.colorName} · ${variant.designNumber}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedVariantId(variant.id);
+                  }}
+                  className={`h-3.5 w-3.5 rounded-full shrink-0 transition-transform ${
+                    isSelected
+                      ? 'ring-[1.5px] ring-[#1D2B4F] ring-offset-1 scale-105'
+                      : 'border border-black/15 hover:scale-110'
+                  }`}
+                  style={{ backgroundColor: variant.colorHex || '#94A3B8' }}
+                />
+              );
+            })}
+            {extraCount > 0 ? (
+              <span className="text-[10px] font-semibold text-[#7F8594] tabular-nums shrink-0 ml-0.5">
+                +{extraCount}
               </span>
             ) : null}
           </div>
         ) : null}
+
+        <div className="flex items-center justify-between gap-1.5 min-w-0 text-[11px] leading-tight">
+          <span className="truncate font-medium text-[#555963]">
+            {activeVariant ? activeVariant.colorName : group.title || 'No colors'}
+          </span>
+          {activeVariant && priceText ? (
+            <span className="text-[#7F8594] truncate shrink-0">{metaText}</span>
+          ) : null}
+        </div>
       </div>
     </div>
   );

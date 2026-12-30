@@ -13,6 +13,7 @@ const DICT = {
 
   // Navigation
   navHome: { en: 'Home', hi: 'होम' },
+  navCategories: { en: 'Categories', hi: 'कैटेगरी' },
   navDesigns: { en: 'Designs', hi: 'डिज़ाइन' },
   navSearch: { en: 'Search', hi: 'खोजें' },
   navSettings: { en: 'Settings', hi: 'सेटिंग्स' },
@@ -70,6 +71,7 @@ const DICT = {
   modeAddToExisting: { en: 'Add Color to Existing', hi: 'पुराने में रंग जोड़ें' },
   mainDesignIdLabel: { en: 'Main Design ID', hi: 'मुख्य डिज़ाइन आईडी' },
   mainDesignTitleLabel: { en: 'Design Name (optional)', hi: 'डिज़ाइन का नाम (वैकल्पिक)' },
+  categoryLabel: { en: 'Category (optional)', hi: 'कैटेगरी (वैकल्पिक)' },
   descriptionLabel: { en: 'Description (optional)', hi: 'विवरण (वैकल्पिक)' },
   selectMainDesign: { en: 'Select Main Design', hi: 'मुख्य डिज़ाइन चुनें' },
   designNumberLabel: { en: 'Design No.', hi: 'डिज़ाइन नं.' },

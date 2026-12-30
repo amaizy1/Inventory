@@ -1,5 +1,11 @@
 import JSZip from 'jszip';
-import { db, requestPersistentStorage, setLastBackupAt } from '../db/catalogueDb';
+import {
+  db,
+  getCustomCategories,
+  requestPersistentStorage,
+  saveCustomCategories,
+  setLastBackupAt,
+} from '../db/catalogueDb';
 import type {
   BackupManifestPhoto,
   BackupPayload,
@@ -118,10 +124,11 @@ export async function exportZipBackup(
   method: 'shared' | 'downloaded';
 }> {
   onProgress?.('Reading catalogue records...');
-  const [mainDesigns, variants, photos] = await Promise.all([
+  const [mainDesigns, variants, photos, categories] = await Promise.all([
     db.mainDesigns.toArray(),
     db.variants.toArray(),
     db.photos.toArray(),
+    getCustomCategories(),
   ]);
 
   const variantMap = new Map(variants.map((v) => [v.id, v]));
@@ -164,6 +171,7 @@ export async function exportZipBackup(
     format: 'garment-design-catalogue-backup',
     version: 1,
     exportedAt: now,
+    categories,
     mainDesigns,
     variants,
     photos: manifestPhotos,
@@ -191,10 +199,11 @@ export async function exportJsonBackup(
   method: 'shared' | 'downloaded';
 }> {
   onProgress?.('Reading catalogue records...');
-  const [mainDesigns, variants, photos] = await Promise.all([
+  const [mainDesigns, variants, photos, categories] = await Promise.all([
     db.mainDesigns.toArray(),
     db.variants.toArray(),
     db.photos.toArray(),
+    getCustomCategories(),
   ]);
 
   const manifestPhotos: BackupManifestPhoto[] = [];
@@ -224,6 +233,7 @@ export async function exportJsonBackup(
     format: 'garment-design-catalogue-backup',
     version: 1,
     exportedAt: now,
+    categories,
     mainDesigns,
     variants,
     photos: manifestPhotos,
@@ -429,6 +439,11 @@ export async function restoreFromParsedBackup(
 
     await db.meta.put({ key: 'initialized_v1', value: 'true' });
   });
+
+  if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+    const existingCats = mode === 'merge' ? await getCustomCategories() : [];
+    await saveCustomCategories([...existingCats, ...payload.categories]);
+  }
 
   void requestPersistentStorage();
 

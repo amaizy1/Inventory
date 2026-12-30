@@ -15,6 +15,7 @@ import {
 } from '../db/catalogueDb';
 import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
+import type { CategoryDefinition } from '../utils/categories';
 import { formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
@@ -22,6 +23,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 
 interface MainDesignDetailSheetProps {
   group: MainDesignWithDetails | null;
+  categories?: CategoryDefinition[];
   lang: LanguageMode;
   onClose: () => void;
   onOpenVariant: (variantId: string) => void;
@@ -31,6 +33,7 @@ interface MainDesignDetailSheetProps {
 
 export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   group,
+  categories = [],
   lang,
   onClose,
   onOpenVariant,
@@ -40,6 +43,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   const [editing, setEditing] = useState(false);
   const [code, setCode] = useState('');
   const [priceInput, setPriceInput] = useState('');
+  const [category, setCategory] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +54,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
     setEditing(false);
     setCode(group.mainDesignCode);
     setPriceInput(group.price !== undefined && group.price > 0 ? String(group.price) : '');
+    setCategory(group.category ?? '');
     setTitle(group.title);
     setDescription(group.description);
     setError(null);
@@ -73,6 +78,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
         mainDesignCode: code,
         title,
         description,
+        category: category.trim() || undefined,
         price: parsePriceInput(priceInput),
       });
       setEditing(false);
@@ -172,16 +178,35 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                   />
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#555963] mb-1">
-                  {t('mainDesignTitleLabel', lang)}
-                </label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 text-sm text-[#14161A]"
-                />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    {t('mainDesignTitleLabel', lang)}
+                  </label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] px-3 text-sm text-[#14161A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    {t('categoryLabel', lang)}
+                  </label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4D7DF] bg-white px-2.5 text-sm text-[#14161A]"
+                  >
+                    <option value="">None</option>
+                    {categories.map((cat) => (
+                      <option key={cat.name} value={cat.name}>
+                        {lang === 'hi' ? cat.hi : cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#555963] mb-1">
@@ -246,6 +271,11 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                 </div>
                 {group.title ? (
                   <p className="mt-1 text-base font-medium text-[#3A3E47]">{group.title}</p>
+                ) : null}
+                {group.category ? (
+                  <p className="mt-1 inline-block rounded-md bg-[#EEF2FF] px-2 py-0.5 text-xs font-semibold text-[#1D2B4F]">
+                    {group.category}
+                  </p>
                 ) : null}
                 {group.description ? (
                   <p className="mt-1.5 text-sm leading-relaxed text-[#555963]">

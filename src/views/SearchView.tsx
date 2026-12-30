@@ -6,6 +6,7 @@ import type {
   VariantWithDetails,
 } from '../types/catalogue';
 import { t } from '../utils/i18n';
+import { useInfiniteSlice } from '../hooks/useInfiniteSlice';
 import { ColorDot } from '../components/ColorDot';
 import { MainDesignCard } from '../components/MainDesignCard';
 import { VariantCard } from '../components/VariantCard';
@@ -91,6 +92,19 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
   const hasActiveFilter = Boolean(q || cKey);
   const totalMatches = matchingGroups.length + matchingVariants.length;
+
+  const groupSlice = useInfiniteSlice({
+    total: matchingGroups.length,
+    initialCount: 16,
+    step: 16,
+    resetKey: `g|${q}|${cKey}|${scope}`,
+  });
+  const variantSlice = useInfiniteSlice({
+    total: matchingVariants.length,
+    initialCount: 20,
+    step: 20,
+    resetKey: `v|${q}|${cKey}|${scope}`,
+  });
 
   return (
     <div className="space-y-5 pb-8">
@@ -220,7 +234,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 {t('totalMainDesigns', lang, true)} ({matchingGroups.length})
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-0.5">
-                {matchingGroups.map((group) => (
+                {matchingGroups.slice(0, groupSlice.visibleCount).map((group) => (
                   <MainDesignCard
                     key={group.id}
                     group={group}
@@ -230,6 +244,17 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   />
                 ))}
               </div>
+              {groupSlice.hasMore ? (
+                <div ref={groupSlice.sentinelRef} className="flex justify-center py-3">
+                  <button
+                    type="button"
+                    onClick={groupSlice.loadMore}
+                    className="min-h-[38px] rounded-xl border border-[#D4D7DF] bg-white px-4 text-xs font-semibold text-[#1D2B4F] tabular-nums"
+                  >
+                    Load more ({groupSlice.remaining} left)
+                  </button>
+                </div>
+              ) : null}
             </section>
           ) : null}
 
@@ -239,7 +264,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 {t('totalDesignNumbers', lang, true)} ({matchingVariants.length})
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-0.5">
-                {matchingVariants.map((variant) => (
+                {matchingVariants.slice(0, variantSlice.visibleCount).map((variant) => (
                   <VariantCard
                     key={variant.id}
                     variant={variant}
@@ -247,6 +272,17 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   />
                 ))}
               </div>
+              {variantSlice.hasMore ? (
+                <div ref={variantSlice.sentinelRef} className="flex justify-center py-3">
+                  <button
+                    type="button"
+                    onClick={variantSlice.loadMore}
+                    className="min-h-[38px] rounded-xl border border-[#D4D7DF] bg-white px-4 text-xs font-semibold text-[#1D2B4F] tabular-nums"
+                  >
+                    Load more ({variantSlice.remaining} left)
+                  </button>
+                </div>
+              ) : null}
             </section>
           ) : null}
         </div>
