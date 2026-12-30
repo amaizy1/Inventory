@@ -7,6 +7,8 @@ import {
   Download,
   FileJson,
   HardDrive,
+  Lock,
+  LogOut,
   MessageCircle,
   Share2,
   ShieldCheck,
@@ -56,6 +58,8 @@ interface SettingsViewProps {
   onChangeLang: (lang: LanguageMode) => void;
   onNotify: (message: string) => void;
   onDataChanged?: () => void;
+  adminUsername?: string;
+  onLogout?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -73,6 +77,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeLang,
   onNotify,
   onDataChanged,
+  adminUsername = 'owner',
+  onLogout,
 }) => {
   const { isInstalled } = usePWAInstall();
   const [quotaBytes, setQuotaBytes] = useState<number | null>(null);
@@ -252,6 +258,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-5 pb-10 max-w-2xl">
+      {/* Owner Account */}
+      {onLogout ? (
+        <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-[#14161A] flex items-center gap-2">
+                <Lock className="h-4 w-4 text-[#1D2B4F]" />
+                <span>Owner Account</span>
+              </h2>
+              <p className="mt-0.5 text-xs text-[#7F8594]">
+                Signed in as <strong className="text-[#14161A]">{adminUsername}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2] shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Logout</span>
+            </button>
+          </div>
+          <p className="text-[11px] leading-relaxed text-[#7F8594]">
+            Your User ID and Password are locked in server-side secrets (
+            <span className="font-mono">ADMIN_USERNAME</span> /{' '}
+            <span className="font-mono">ADMIN_PASSWORD</span>). No visitor can create or change
+            login credentials inside the app.
+          </p>
+        </section>
+      ) : null}
       {busyMessage ? (
         <div className="rounded-xl border border-[#CBD5E1] bg-[#1D2B4F] px-4 py-3 text-sm font-medium text-white flex items-center gap-2.5">
           <div className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin shrink-0" />

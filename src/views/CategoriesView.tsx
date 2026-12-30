@@ -20,6 +20,7 @@ interface CategoriesViewProps {
   mainGroups: MainDesignWithDetails[];
   availableColors: { name: string; hex: string; count: number }[];
   lang: LanguageMode;
+  isLoggedIn?: boolean;
   onOpenMainDesign: (mainDesignId: string) => void;
   onFilterDesignsByCategory: (categoryName: string) => void;
   onFilterDesignsByColor: (colorName: string) => void;
@@ -44,6 +45,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
   mainGroups,
   availableColors,
   lang,
+  isLoggedIn = false,
   onOpenMainDesign,
   onFilterDesignsByCategory,
   onFilterDesignsByColor,
@@ -219,22 +221,24 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
           </button>
         ) : null}
 
-        {/* Add Custom Category button inside left rail */}
-        <button
-          type="button"
-          onClick={() => {
-            setCatError(null);
-            setAddModalOpen(true);
-          }}
-          className="w-full flex flex-col items-center justify-center px-1.5 py-3.5 text-center text-[#1D2B4F] hover:bg-[#ECEEF3] transition-colors"
-        >
-          <div className="h-11 w-11 rounded-full border border-dashed border-[#1D2B4F]/45 bg-white flex items-center justify-center">
-            <Plus className="h-4 w-4" />
-          </div>
-          <span className="mt-1 text-[10px] font-semibold leading-tight">
-            {lang === 'hi' ? 'नई कैटेगरी' : 'Add New'}
-          </span>
-        </button>
+        {/* Add Custom Category button inside left rail (login required) */}
+        {isLoggedIn ? (
+          <button
+            type="button"
+            onClick={() => {
+              setCatError(null);
+              setAddModalOpen(true);
+            }}
+            className="w-full flex flex-col items-center justify-center px-1.5 py-3.5 text-center text-[#1D2B4F] hover:bg-[#ECEEF3] transition-colors"
+          >
+            <div className="h-11 w-11 rounded-full border border-dashed border-[#1D2B4F]/45 bg-white flex items-center justify-center">
+              <Plus className="h-4 w-4" />
+            </div>
+            <span className="mt-1 text-[10px] font-semibold leading-tight">
+              {lang === 'hi' ? 'नई कैटेगरी' : 'Add New'}
+            </span>
+          </button>
+        ) : null}
       </aside>
 
       {/* Right Content Panel */}
@@ -251,17 +255,19 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                   {lang === 'hi' ? 'सभी कैटेगरी' : 'All Categories'}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setCatError(null);
-                  setAddModalOpen(true);
-                }}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] px-2.5 text-xs font-semibold text-[#1D2B4F] hover:bg-[#EEF2FA] shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{lang === 'hi' ? 'जोड़ें' : 'Add'}</span>
-              </button>
+              {isLoggedIn ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCatError(null);
+                    setAddModalOpen(true);
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] px-2.5 text-xs font-semibold text-[#1D2B4F] hover:bg-[#EEF2FA] shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{lang === 'hi' ? 'जोड़ें' : 'Add'}</span>
+                </button>
+              ) : null}
             </div>
 
             {/* 3-Column Circular Category Grid */}
@@ -391,7 +397,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                     <span>Grid</span>
                   </button>
                 ) : null}
-                {activeCategoryDef?.isCustom ? (
+                {isLoggedIn && activeCategoryDef?.isCustom ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -424,18 +430,20 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                     ? 'इस कैटेगरी में अभी कोई डिज़ाइन नहीं है'
                     : `No designs in ${activeCategoryDef?.name ?? 'this category'} yet`}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onAddDesignInCategory(activeCategoryDef?.name)}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1D2B4F] px-4 text-xs sm:text-sm font-semibold text-white hover:bg-[#15203B]"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>
-                    {activeCategoryDef
-                      ? `Add in ${activeCategoryDef.name}`
-                      : 'Add Design'}
-                  </span>
-                </button>
+                {isLoggedIn ? (
+                  <button
+                    type="button"
+                    onClick={() => onAddDesignInCategory(activeCategoryDef?.name)}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1D2B4F] px-4 text-xs sm:text-sm font-semibold text-white hover:bg-[#15203B]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>
+                      {activeCategoryDef
+                        ? `Add in ${activeCategoryDef.name}`
+                        : 'Add Design'}
+                    </span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <>
@@ -479,7 +487,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                     );
                   })}
 
-                  {activeCategoryDef ? (
+                  {isLoggedIn && activeCategoryDef ? (
                     <button
                       type="button"
                       onClick={() => onAddDesignInCategory(activeCategoryDef.name)}

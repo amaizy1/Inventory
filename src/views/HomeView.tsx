@@ -19,6 +19,7 @@ interface HomeViewProps {
   totalPhotoBytes: number;
   availableColors: { name: string; hex: string; count: number }[];
   lang: LanguageMode;
+  isLoggedIn?: boolean;
   onAddNew: () => void;
   onAddColorExisting: () => void;
   onOpenVariant: (variantId: string) => void;
@@ -36,6 +37,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   totalPhotoBytes,
   availableColors,
   lang,
+  isLoggedIn = false,
   onAddNew,
   onAddColorExisting,
   onOpenVariant,
@@ -68,28 +70,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        {/* Prominent Primary Actions */}
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={onAddNew}
-            className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm sm:text-base font-semibold text-white hover:bg-[#15203B] active:scale-[0.99] transition-all"
-          >
-            <Plus className="h-5 w-5" />
-            <span>{t('addNewDesign', lang, true)}</span>
-          </button>
-
-          {mainGroups.length > 0 ? (
+        {/* Prominent Primary Actions (visible after login) */}
+        {isLoggedIn ? (
+          <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={onAddColorExisting}
-              className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl border border-[#D4D7DF] bg-[#F8F8FA] px-5 text-sm sm:text-base font-semibold text-[#14161A] hover:bg-[#F1F2F6] active:scale-[0.99] transition-all"
+              onClick={onAddNew}
+              className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm sm:text-base font-semibold text-white hover:bg-[#15203B] active:scale-[0.99] transition-all"
             >
-              <Palette className="h-4.5 w-4.5 text-[#1D2B4F]" />
-              <span>{t('addColorExisting', lang, true)}</span>
+              <Plus className="h-5 w-5" />
+              <span>{t('addNewDesign', lang, true)}</span>
             </button>
-          ) : null}
-        </div>
+
+            {mainGroups.length > 0 ? (
+              <button
+                type="button"
+                onClick={onAddColorExisting}
+                className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl border border-[#D4D7DF] bg-[#F8F8FA] px-5 text-sm sm:text-base font-semibold text-[#14161A] hover:bg-[#F1F2F6] active:scale-[0.99] transition-all"
+              >
+                <Palette className="h-4.5 w-4.5 text-[#1D2B4F]" />
+                <span>{t('addColorExisting', lang, true)}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Compact Summary Row (Tabular Numerals, No Pills) */}
         <div className="mt-5 pt-4 border-t border-[#EFEFF4] grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -121,16 +125,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
           <h2 className="mt-4 text-base font-bold text-[#14161A]">{t('noDesignsYet', lang, true)}</h2>
           <p className="mt-1.5 mx-auto max-w-sm text-sm text-[#555963]">
-            {t('noDesignsHint', lang, true)}
+            {isLoggedIn
+              ? t('noDesignsHint', lang, true)
+              : 'Login from the header icon to add designs and manage settings.'}
           </p>
-          <button
-            type="button"
-            onClick={onAddNew}
-            className="mt-5 inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#1D2B4F] px-6 text-sm font-semibold text-white hover:bg-[#15203B]"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t('addNewDesign', lang, true)}</span>
-          </button>
+          {isLoggedIn ? (
+            <button
+              type="button"
+              onClick={onAddNew}
+              className="mt-5 inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#1D2B4F] px-6 text-sm font-semibold text-white hover:bg-[#15203B]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t('addNewDesign', lang, true)}</span>
+            </button>
+          ) : null}
         </section>
       ) : (
         <>

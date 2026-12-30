@@ -4,9 +4,11 @@ import {
   Grid3X3,
   Home,
   LayoutGrid,
+  LogIn,
   Plus,
   Search,
   Settings,
+  UserCheck,
   WifiOff,
 } from 'lucide-react';
 import {
@@ -33,7 +35,9 @@ import { buildCategoryList } from './utils/categories';
 import { t } from './utils/i18n';
 import { getPhotoBlob } from './utils/imageUtils';
 import { readOrderLinkFromHash, type PublicOrderLinkPayload } from './utils/shareUtils';
+import { logoutFromServer } from './utils/adminAuth';
 import { AddDesignSheet } from './components/AddDesignSheet';
+import { AdminAuthModal } from './components/AdminAuthModal';
 import { BuyNowOrderSheet } from './components/BuyNowOrderSheet';
 import { MainDesignDetailSheet } from './components/MainDesignDetailSheet';
 import { PublicOrderPage } from './components/PublicOrderPage';
@@ -90,6 +94,11 @@ export default function App() {
   const [orderVariantId, setOrderVariantId] = useState<string | null>(null);
   const [shareVariantId, setShareVariantId] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  // Admin session (held strictly in JS memory — auto-locks on reload)
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [adminUsername, setAdminUsername] = useState('');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   // Track navigation depth so on-screen back/close buttons never exit the app
   const depthRef = useRef(0);
@@ -288,6 +297,41 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  // Auto-lock admin session after 15 minutes of inactivity
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    const IDLE_LOCK_MS = 15 * 60 * 1000;
+    let timer = window.setTimeout(() => {
+      void logoutFromServer();
+      setIsLoggedIn(false);
+      setAdminUsername('');
+      if (navStateRef.current.tab === 'settings' || navStateRef.current.addSheetOpen) {
+        replaceNavState({ tab: 'home', addSheetOpen: false });
+      }
+      setToast('Admin session locked after 15 minutes of inactivity.');
+    }, IDLE_LOCK_MS);
+
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void logoutFromServer();
+        setIsLoggedIn(false);
+        setAdminUsername('');
+        if (navStateRef.current.tab === 'settings' || navStateRef.current.addSheetOpen) {
+          replaceNavState({ tab: 'home', addSheetOpen: false });
+        }
+        setToast('Admin session locked after 15 minutes of inactivity.');
+      }, IDLE_LOCK_MS);
+    };
+
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'scroll', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [isLoggedIn, replaceNavState]);
+
   // Re-sync IndexedDB whenever the installed app comes back to foreground on Android/iOS
   useEffect(() => {
     const bump = () => {
@@ -454,6 +498,10 @@ export default function App() {
   }, [customCategories, safeMainDesigns]);
 
   const handleCreateCategory = async (name: string) => {
+    if (!isLoggedIn) {
+      setAuthModalOpen(true);
+      return;
+    }
     const next = [...customCategories, name.trim()];
     setCustomCategories(next);
     await saveCustomCategories(next);
@@ -461,6 +509,10 @@ export default function App() {
   };
 
   const handleDeleteCustomCategory = async (name: string) => {
+    if (!isLoggedIn) {
+      setAuthModalOpen(true);
+      return;
+    }
     const next = customCategories.filter((c) => c.toLowerCase() !== name.trim().toLowerCase());
     setCustomCategories(next);
     await saveCustomCategories(next);
@@ -468,6 +520,10 @@ export default function App() {
   };
 
   const openAddNew = (presetCategory?: string) => {
+    if (!isLoggedIn) {
+      setAuthModalOpen(true);
+      return;
+    }
     pushNavState({
       addSheetOpen: true,
       addSheetMode: 'new',
@@ -478,6 +534,10 @@ export default function App() {
   };
 
   const openAddColor = (mainDesignId?: string) => {
+    if (!isLoggedIn) {
+      setAuthModalOpen(true);
+      return;
+    }
     pushNavState({
       addSheetOpen: true,
       addSheetMode: safeMainDesigns.length > 0 ? 'existing' : 'new',
@@ -528,8 +588,21 @@ export default function App() {
     { id: 'categories', label: t('navCategories', lang, true), icon: LayoutGrid },
     { id: 'designs', label: t('navDesigns', lang, true), icon: Grid3X3 },
     { id: 'search', label: t('navSearch', lang, true), icon: Search },
-    { id: 'settings', label: t('navSettings', lang, true), icon: Settings },
+    ...(isLoggedIn ? [{ id: 'settings' as NavTab, label: t('navSettings', lang, true), icon: Settings }] : []),
   ];
+
+  const handleLogout = () => {
+    void logoutFromServer();
+    setIsLoggedIn(false);
+    setAdminUsername('');
+    if (navStateRef.current.tab === 'settings' || navStateRef.current.addSheetOpen) {
+      replaceNavState({
+        tab: 'home',
+        addSheetOpen: false,
+      });
+    }
+    notify('Logged out successfully.');
+  };
 
   const handleNavigate = (
     tab: NavTab,
@@ -537,6 +610,10 @@ export default function App() {
       Pick<AppHistoryState, 'designsViewMode' | 'designsColorFilter' | 'designsCategoryFilter'>
     >,
   ) => {
+    if (tab === 'settings' && !isLoggedIn) {
+      setAuthModalOpen(true);
+      return;
+    }
     const hasOverlayOpen =
       navStateRef.current.addSheetOpen ||
       navStateRef.current.selectedMainId !== null ||
@@ -611,7 +688,7 @@ export default function App() {
           {/* Zone 2: Desktop Single-Line Navigation Links */}
           <nav className="hidden md:flex items-center gap-7" aria-label="Primary navigation">
             {navItems.map((item) => {
-              const active = activeTab === item.id;
+              const active = (activeTab === 'settings' && !isLoggedIn ? 'home' : activeTab) === item.id;
               return (
                 <button
                   key={item.id}
@@ -629,16 +706,18 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single Action */}
+          {/* Zone 3: Add Design (logged in) + Language + Login Icon */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => openAddNew()}
-              className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1D2B4F] px-4 text-xs font-semibold text-white hover:bg-[#15203B] whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{t('addNewDesign', lang, true)}</span>
-            </button>
+            {isLoggedIn ? (
+              <button
+                type="button"
+                onClick={() => openAddNew()}
+                className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1D2B4F] px-4 text-xs font-semibold text-white hover:bg-[#15203B] whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{t('addNewDesign', lang, true)}</span>
+              </button>
+            ) : null}
 
             <button
               type="button"
@@ -647,6 +726,24 @@ export default function App() {
               aria-label="Switch language"
             >
               {lang === 'en' ? 'EN' : lang === 'hi' ? 'हिं' : 'EN/हिं'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              aria-label={isLoggedIn ? 'Admin Account' : 'Admin Login'}
+              title={isLoggedIn ? `Signed in (${adminUsername})` : 'Admin Login'}
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors shrink-0 ${
+                isLoggedIn
+                  ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+                  : 'border-[#E4E5EB] bg-[#F8F8FA] text-[#14161A] hover:bg-[#EEF2FF] hover:text-[#1D2B4F]'
+              }`}
+            >
+              {isLoggedIn ? (
+                <UserCheck className="h-4.5 w-4.5" />
+              ) : (
+                <LogIn className="h-4.5 w-4.5" />
+              )}
             </button>
           </div>
         </div>
@@ -666,7 +763,7 @@ export default function App() {
           </div>
         ) : (
           <>
-            {activeTab === 'home' ? (
+            {activeTab === 'home' || (activeTab === 'settings' && !isLoggedIn) ? (
               <HomeView
                 mainGroups={mainGroups}
                 allVariants={allVariants}
@@ -674,6 +771,7 @@ export default function App() {
                 totalPhotoBytes={totalPhotoBytes}
                 availableColors={availableColors}
                 lang={lang}
+                isLoggedIn={isLoggedIn}
                 onAddNew={() => openAddNew()}
                 onAddColorExisting={() => openAddColor()}
                 onOpenVariant={openVariantSheet}
@@ -703,6 +801,7 @@ export default function App() {
                 mainGroups={mainGroups}
                 availableColors={availableColors}
                 lang={lang}
+                isLoggedIn={isLoggedIn}
                 onOpenMainDesign={openMainDesignSheet}
                 onFilterDesignsByCategory={(catName) => {
                   handleNavigate('designs', {
@@ -733,6 +832,7 @@ export default function App() {
                 selectedColor={designsColorFilter}
                 selectedCategory={designsCategoryFilter}
                 lang={lang}
+                isLoggedIn={isLoggedIn}
                 onChangeViewMode={(mode) => replaceNavState({ designsViewMode: mode })}
                 onChangeColor={(color) => replaceNavState({ designsColorFilter: color })}
                 onChangeCategory={(cat) => replaceNavState({ designsCategoryFilter: cat })}
@@ -757,7 +857,7 @@ export default function App() {
               />
             ) : null}
 
-            {activeTab === 'settings' ? (
+            {activeTab === 'settings' && isLoggedIn ? (
               <SettingsView
                 mainDesignCount={safeMainDesigns.length}
                 variantCount={safeVariants.length}
@@ -778,6 +878,8 @@ export default function App() {
                 lang={lang}
                 onChangeLang={setLang}
                 onNotify={notify}
+                adminUsername={adminUsername}
+                onLogout={handleLogout}
                 onDataChanged={() => {
                   setRefreshTick((n) => n + 1);
                   void getCustomCategories().then(setCustomCategories);
@@ -792,15 +894,16 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Navigation (Home, Categories, Designs, Search, Settings) */}
+      {/* Mobile Fixed Bottom Navigation (Settings shown after login) */}
       <nav
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E5EB] pb-safe"
       >
-        <div className="grid grid-cols-5 h-16 items-center">
+        <div className={`grid ${isLoggedIn ? 'grid-cols-5' : 'grid-cols-4'} h-16 items-center`}>
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active =
+              (activeTab === 'settings' && !isLoggedIn ? 'home' : activeTab) === item.id;
             return (
               <button
                 key={item.id}
@@ -844,6 +947,7 @@ export default function App() {
         variant={activeVariant}
         siblingVariants={siblingVariants}
         lang={lang}
+        isLoggedIn={isLoggedIn}
         lightboxOpen={lightboxOpen}
         onLightboxOpenChange={(open) => {
           if (open) {
@@ -868,6 +972,7 @@ export default function App() {
         group={activeGroup}
         categories={categories}
         lang={lang}
+        isLoggedIn={isLoggedIn}
         onClose={() => goBackOrFallback({ selectedMainId: null })}
         onOpenVariant={openVariantSheet}
         onAddColorToThis={(mainId) => openAddColor(mainId)}
@@ -910,9 +1015,9 @@ export default function App() {
         }}
       />
 
-      {/* Add Design / Add Color Sheet */}
+      {/* Add Design / Add Color Sheet (only accessible when logged in) */}
       <AddDesignSheet
-        open={addSheetOpen}
+        open={isLoggedIn && addSheetOpen}
         initialMode={addSheetMode}
         initialMainDesignId={addSheetMainId}
         initialCategory={addSheetCategory}
@@ -926,6 +1031,22 @@ export default function App() {
           notify(message);
           goBackOrFallback({ addSheetOpen: false });
         }}
+      />
+
+      {/* Admin Login / Setup / Account Modal */}
+      <AdminAuthModal
+        open={authModalOpen}
+        isAuthenticated={isLoggedIn}
+        adminUsername={adminUsername}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(user) => {
+          setAdminUsername(user);
+          setIsLoggedIn(true);
+          setAuthModalOpen(false);
+          notify(`Welcome, ${user}! Add Design & Settings are now unlocked.`);
+        }}
+        onLogout={handleLogout}
+        onOpenSettings={() => handleNavigate('settings')}
       />
     </div>
   );

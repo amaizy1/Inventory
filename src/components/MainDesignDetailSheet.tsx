@@ -32,6 +32,7 @@ interface MainDesignDetailSheetProps {
   group: MainDesignWithDetails | null;
   categories?: CategoryDefinition[];
   lang: LanguageMode;
+  isLoggedIn?: boolean;
   onClose: () => void;
   onOpenVariant: (variantId: string) => void;
   onAddColorToThis: (mainDesignId: string) => void;
@@ -44,6 +45,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   group,
   categories = [],
   lang,
+  isLoggedIn = false,
   onClose,
   onOpenVariant,
   onAddColorToThis,
@@ -132,33 +134,35 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setCode(group.mainDesignCode);
-              setPriceInput(group.price !== undefined && group.price > 0 ? String(group.price) : '');
-              setCategory(group.category ?? '');
-              setTitle(group.title);
-              setDescription(group.description);
-              setDetails(group.details ? { ...group.details } : {});
-              setError(null);
-              setEditing((prev) => !prev);
-            }}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-[#14161A] hover:bg-[#F1F2F6]"
-            aria-label={t('edit', lang, true)}
-          >
-            <Pencil className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(true)}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-[#B91C1C] hover:bg-[#FEF2F2]"
-            aria-label={t('delete', lang, true)}
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-        </div>
+        {isLoggedIn ? (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCode(group.mainDesignCode);
+                setPriceInput(group.price !== undefined && group.price > 0 ? String(group.price) : '');
+                setCategory(group.category ?? '');
+                setTitle(group.title);
+                setDescription(group.description);
+                setDetails(group.details ? { ...group.details } : {});
+                setError(null);
+                setEditing((prev) => !prev);
+              }}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[#14161A] hover:bg-[#F1F2F6]"
+              aria-label={t('edit', lang, true)}
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[#B91C1C] hover:bg-[#FEF2F2]"
+              aria-label={t('delete', lang, true)}
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        ) : null}
       </header>
 
       <div className={`flex-1 overflow-y-auto ${onBuyNow && group.variants.length > 0 ? 'pb-24' : 'pb-safe'}`}>
@@ -313,14 +317,16 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onAddColorToThis(group.id)}
-                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm font-semibold text-white hover:bg-[#15203B] transition-colors shrink-0 whitespace-nowrap"
-              >
-                <Plus className="h-4 w-4" />
-                <span>{t('addColorExisting', lang, true)}</span>
-              </button>
+              {isLoggedIn ? (
+                <button
+                  type="button"
+                  onClick={() => onAddColorToThis(group.id)}
+                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm font-semibold text-white hover:bg-[#15203B] transition-colors shrink-0 whitespace-nowrap"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{t('addColorExisting', lang, true)}</span>
+                </button>
+              ) : null}
             </div>
           )}
 
@@ -341,14 +347,16 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
             {group.variants.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[#C7CAD4] bg-white p-8 text-center">
                 <p className="text-sm text-[#555963]">No color numbers added yet under this design.</p>
-                <button
-                  type="button"
-                  onClick={() => onAddColorToThis(group.id)}
-                  className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm font-semibold text-white"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>Add First Color</span>
-                </button>
+                {isLoggedIn ? (
+                  <button
+                    type="button"
+                    onClick={() => onAddColorToThis(group.id)}
+                    className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm font-semibold text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Add First Color</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <>
@@ -401,7 +409,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                             </div>
                           </button>
 
-                          {group.variants.length > 1 ? (
+                          {isLoggedIn && group.variants.length > 1 ? (
                             <button
                               type="button"
                               onClick={(e) => {

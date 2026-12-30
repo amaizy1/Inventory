@@ -45,6 +45,7 @@ interface VariantDetailSheetProps {
   variant: VariantWithDetails | null;
   siblingVariants: VariantWithDetails[];
   lang: LanguageMode;
+  isLoggedIn?: boolean;
   onClose: () => void;
   onSelectSibling: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
@@ -60,6 +61,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
   variant,
   siblingVariants,
   lang,
+  isLoggedIn = false,
   onClose,
   onSelectSibling,
   onOpenMainDesign,
@@ -216,31 +218,33 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setEditNo(variant.designNumber);
-              setEditColor(variant.colorName);
-              setEditHex(variant.colorHex);
-              setEditNotes(variant.notes);
-              setEditError(null);
-              setEditing((prev) => !prev);
-            }}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-[#14161A] hover:bg-[#F1F2F6] transition-colors"
-            aria-label={t('edit', lang, true)}
-          >
-            <Pencil className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmDeleteVariant(true)}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors"
-            aria-label={t('delete', lang, true)}
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-        </div>
+        {isLoggedIn ? (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setEditNo(variant.designNumber);
+                setEditColor(variant.colorName);
+                setEditHex(variant.colorHex);
+                setEditNotes(variant.notes);
+                setEditError(null);
+                setEditing((prev) => !prev);
+              }}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[#14161A] hover:bg-[#F1F2F6] transition-colors"
+              aria-label={t('edit', lang, true)}
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteVariant(true)}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors"
+              aria-label={t('delete', lang, true)}
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        ) : null}
       </header>
 
       {/* Scrollable Body */}
@@ -304,24 +308,28 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
 
             {/* Active Photo Actions + Upload More */}
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => galleryInputRef.current?.click()}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white border border-[#D4D7DF] px-4 text-xs font-semibold text-[#14161A] hover:bg-[#F3F4F8] transition-colors"
-              >
-                <ImagePlus className="h-4 w-4 text-[#1D2B4F]" />
-                <span>{uploading ? 'Adding...' : t('addPhotos', lang, true)}</span>
-              </button>
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => cameraInputRef.current?.click()}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white border border-[#D4D7DF] px-4 text-xs font-semibold text-[#14161A] hover:bg-[#F3F4F8] transition-colors"
-              >
-                <Camera className="h-4 w-4 text-[#1D2B4F]" />
-                <span>{t('takePhoto', lang, true)}</span>
-              </button>
+              {isLoggedIn ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => galleryInputRef.current?.click()}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white border border-[#D4D7DF] px-4 text-xs font-semibold text-[#14161A] hover:bg-[#F3F4F8] transition-colors"
+                  >
+                    <ImagePlus className="h-4 w-4 text-[#1D2B4F]" />
+                    <span>{uploading ? 'Adding...' : t('addPhotos', lang, true)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white border border-[#D4D7DF] px-4 text-xs font-semibold text-[#14161A] hover:bg-[#F3F4F8] transition-colors"
+                  >
+                    <Camera className="h-4 w-4 text-[#1D2B4F]" />
+                    <span>{t('takePhoto', lang, true)}</span>
+                  </button>
+                </>
+              ) : null}
 
               {activePhoto ? (
                 <button
@@ -364,7 +372,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                 </button>
               ) : null}
 
-              {activePhoto && activePhotoIndex > 0 ? (
+              {isLoggedIn && activePhoto && activePhotoIndex > 0 ? (
                 <button
                   type="button"
                   onClick={() => void handleSetCover(activePhoto.id)}
@@ -375,7 +383,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                 </button>
               ) : null}
 
-              {siblingVariants.length > 1 ? (() => {
+              {isLoggedIn && siblingVariants.length > 1 ? (() => {
                 const effectiveMainCoverId =
                   variant.mainDesign.coverVariantId &&
                   siblingVariants.some((s) => s.id === variant.mainDesign.coverVariantId)
@@ -408,7 +416,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                 );
               })() : null}
 
-              {activePhoto ? (
+              {isLoggedIn && activePhoto ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDeletePhotoId(activePhoto.id)}
@@ -676,7 +684,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
             ) : null}
 
             {/* Sibling Colors under same Main Design */}
-            {siblingVariants.length > 1 || onAddColorToMain ? (
+            {siblingVariants.length > 1 || (isLoggedIn && onAddColorToMain) ? (
               <div className="rounded-2xl bg-white border border-[#E4E5EB] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-[#14161A]">
@@ -731,7 +739,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                     );
                   })}
 
-                  {onAddColorToMain ? (
+                  {isLoggedIn && onAddColorToMain ? (
                     <button
                       type="button"
                       onClick={() => onAddColorToMain(variant.mainDesign.id)}

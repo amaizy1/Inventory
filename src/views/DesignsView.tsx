@@ -21,6 +21,7 @@ interface DesignsViewProps {
   selectedColor: string;
   selectedCategory?: string;
   lang: LanguageMode;
+  isLoggedIn?: boolean;
   onChangeViewMode: (mode: DesignsViewMode) => void;
   onChangeColor: (color: string) => void;
   onChangeCategory?: (category: string) => void;
@@ -39,6 +40,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
   selectedColor,
   selectedCategory = '',
   lang,
+  isLoggedIn = false,
   onChangeViewMode,
   onChangeColor,
   onChangeCategory,
@@ -183,14 +185,16 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
             <option value="priceDesc">{t('sortPriceDesc', lang, true)}</option>
           </select>
 
-          <button
-            type="button"
-            onClick={onAddNew}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1D2B4F] px-4 text-xs sm:text-sm font-semibold text-white hover:bg-[#15203B] whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t('addNewDesign', lang, true)}</span>
-          </button>
+          {isLoggedIn ? (
+            <button
+              type="button"
+              onClick={onAddNew}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1D2B4F] px-4 text-xs sm:text-sm font-semibold text-white hover:bg-[#15203B] whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t('addNewDesign', lang, true)}</span>
+            </button>
+          ) : null}
         </div>
       </div>
 
