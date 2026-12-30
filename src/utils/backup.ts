@@ -12,7 +12,13 @@ import type {
   DesignPhoto,
   RestoreSummary,
 } from '../types/catalogue';
-import { blobToDataUrl, getPhotoBlob, triggerBlobDownload } from './imageUtils';
+import {
+  blobToDataUrl,
+  formatWatermarkCode,
+  generateUniqueShareCode,
+  getPhotoBlob,
+  triggerBlobDownload,
+} from './imageUtils';
 
 function safeSegment(value: string): string {
   return value.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'item';
@@ -161,6 +167,7 @@ export async function exportZipBackup(
       width: p.width || 0,
       height: p.height || 0,
       sortOrder: p.sortOrder ?? 0,
+      watermarkedCode: p.watermarkedCode,
       createdAt: p.createdAt,
       path: relativePath,
     });
@@ -223,6 +230,7 @@ export async function exportJsonBackup(
       width: p.width || 0,
       height: p.height || 0,
       sortOrder: p.sortOrder ?? 0,
+      watermarkedCode: p.watermarkedCode,
       createdAt: p.createdAt,
       dataUrl,
     });
@@ -387,6 +395,11 @@ export async function restoreFromParsedBackup(
       existingVariants.map((v) => v.designNumber.trim().toLowerCase()),
     );
     const existingVariantIds = new Set(existingVariants.map((v) => v.id));
+    const existingShareCodes = new Set(
+      existingVariants
+        .filter((v) => v.shareCode && /^f-\d{6,}$/i.test(v.shareCode.trim()))
+        .map((v) => formatWatermarkCode(v.shareCode!).toLowerCase()),
+    );
 
     const acceptedVariantIds = new Set<string>();
     const variantsToPut = [];
@@ -397,7 +410,14 @@ export async function restoreFromParsedBackup(
         continue;
       }
       const mappedMainId = mainIdRemap.get(v.mainDesignId) ?? v.mainDesignId;
-      variantsToPut.push({ ...v, mainDesignId: mappedMainId });
+      let shareCode = v.shareCode ? formatWatermarkCode(v.shareCode) : '';
+      const validFormat = /^f-\d{6,}$/i.test(shareCode);
+      if (!validFormat || existingShareCodes.has(shareCode.toLowerCase())) {
+        shareCode = generateUniqueShareCode(existingShareCodes, existingDesignNumbers);
+      } else {
+        existingShareCodes.add(shareCode.toLowerCase());
+      }
+      variantsToPut.push({ ...v, mainDesignId: mappedMainId, shareCode });
       existingDesignNumbers.add(numKey);
       existingVariantIds.add(v.id);
       acceptedVariantIds.add(v.id);
@@ -428,6 +448,7 @@ export async function restoreFromParsedBackup(
         width: p.width || 0,
         height: p.height || 0,
         sortOrder: p.sortOrder ?? 0,
+        watermarkedCode: p.watermarkedCode,
         createdAt: p.createdAt || new Date().toISOString(),
       });
     }

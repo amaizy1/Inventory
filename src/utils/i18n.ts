@@ -53,14 +53,14 @@ const DICT = {
 
   // Search
   searchPlaceholder: {
-    en: 'Search Design No., Main ID, or Color...',
-    hi: 'डिज़ाइन नं., मुख्य आईडी या रंग खोजें...',
+    en: 'Search Code (f-...), Design No., or Color...',
+    hi: 'कोड (f-...), डिज़ाइन नं. या रंग खोजें...',
   },
   searchResults: { en: 'Results', hi: 'परिणाम' },
   searchEmptyTitle: { en: 'No matching designs', hi: 'कोई मिलता डिज़ाइन नहीं मिला' },
   searchEmptyHint: {
-    en: 'Try another design number (e.g. 501), main ID (e.g. MD-001), or color (e.g. Red).',
-    hi: 'कोई अन्य डिज़ाइन नं. (जैसे 501), मुख्य आईडी (जैसे MD-001) या रंग लिखें।',
+    en: 'Try a photo code (e.g. f-482913), design number (e.g. 501), main ID, or color.',
+    hi: 'फ़ोटो कोड (जैसे f-482913), डिज़ाइन नं. (जैसे 501), मुख्य आईडी या रंग लिखें।',
   },
   scopeAll: { en: 'All', hi: 'सभी' },
   scopeNumbers: { en: 'Design Nos.', hi: 'डिज़ाइन नं.' },

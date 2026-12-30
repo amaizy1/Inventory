@@ -34,8 +34,22 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const [colorFilter, setColorFilter] = useState('');
   const [scope, setScope] = useState<SearchScope>('all');
 
-  const q = query.trim().toLowerCase();
+  const rawQ = query.trim().toLowerCase();
+  const q = rawQ.replace(/^(?:f-|s-|d-|no\.?\s*|#)+/i, '').trim() || rawQ;
   const cKey = colorFilter.trim().toLowerCase();
+
+  const matchesShareCode = (shareCode: string | undefined, needle: string): boolean => {
+    if (!shareCode) return false;
+    const lower = shareCode.toLowerCase();
+    const digits = lower.replace(/^f-/i, '');
+    return lower.includes(needle) || digits.includes(needle) || lower.includes(rawQ);
+  };
+
+  const isExactCode = (value: string | undefined, needle: string): boolean => {
+    if (!value) return false;
+    const lower = value.toLowerCase();
+    return lower === rawQ || lower === needle || lower.replace(/^f-/i, '') === needle;
+  };
 
   const matchingGroups = useMemo(() => {
     if (scope === 'numbers') return [];
@@ -52,12 +66,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
         g.variants.some(
           (v) =>
             v.designNumber.toLowerCase().includes(q) ||
+            matchesShareCode(v.shareCode, q) ||
             v.colorName.toLowerCase().includes(q) ||
             (v.price !== undefined && String(v.price).includes(q)),
         )
       );
     });
-  }, [mainGroups, q, cKey, scope]);
+  }, [mainGroups, q, rawQ, cKey, scope]);
 
   const matchingVariants = useMemo(() => {
     if (scope === 'main') return [];
@@ -67,6 +82,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
       const effectivePrice = v.price ?? v.mainDesign.price;
       return (
         v.designNumber.toLowerCase().includes(q) ||
+        matchesShareCode(v.shareCode, q) ||
         v.colorName.toLowerCase().includes(q) ||
         v.mainDesign.mainDesignCode.toLowerCase().includes(q) ||
         v.mainDesign.title.toLowerCase().includes(q) ||
@@ -75,20 +91,28 @@ export const SearchView: React.FC<SearchViewProps> = ({
       );
     });
 
-    // Float exact Design Number matches to the top
+    // Float exact Photo Code (f-...) or exact Design Number matches to the top
     if (q) {
       list.sort((a, b) => {
-        const aExact = a.designNumber.toLowerCase() === q ? 0 : 1;
-        const bExact = b.designNumber.toLowerCase() === q ? 0 : 1;
+        const aExact = isExactCode(a.shareCode, q) || a.designNumber.toLowerCase() === q ? 0 : 1;
+        const bExact = isExactCode(b.shareCode, q) || b.designNumber.toLowerCase() === q ? 0 : 1;
         if (aExact !== bExact) return aExact - bExact;
-        const aStarts = a.designNumber.toLowerCase().startsWith(q) ? 0 : 1;
-        const bStarts = b.designNumber.toLowerCase().startsWith(q) ? 0 : 1;
+        const aStarts =
+          a.designNumber.toLowerCase().startsWith(q) ||
+          (a.shareCode ? a.shareCode.toLowerCase().replace(/^f-/i, '').startsWith(q) : false)
+            ? 0
+            : 1;
+        const bStarts =
+          b.designNumber.toLowerCase().startsWith(q) ||
+          (b.shareCode ? b.shareCode.toLowerCase().replace(/^f-/i, '').startsWith(q) : false)
+            ? 0
+            : 1;
         if (aStarts !== bStarts) return aStarts - bStarts;
         return a.designNumber.localeCompare(b.designNumber, undefined, { numeric: true });
       });
     }
     return list;
-  }, [allVariants, q, cKey, scope]);
+  }, [allVariants, q, rawQ, cKey, scope]);
 
   const hasActiveFilter = Boolean(q || cKey);
   const totalMatches = matchingGroups.length + matchingVariants.length;
@@ -195,10 +219,23 @@ export const SearchView: React.FC<SearchViewProps> = ({
           <div className="rounded-2xl bg-white border border-[#E4E5EB] p-5">
             <h2 className="text-sm font-bold text-[#14161A]">Quick Lookup Examples</h2>
             <p className="mt-1 text-xs text-[#7F8594]">
-              Tap any suggestion below or type a Design Number, Main ID, or Color.
+              Tap any suggestion below or type a Photo Code (f-...), Design Number, Main ID, or Color.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {mainGroups.slice(0, 4).map((g) => (
+              {allVariants
+                .filter((v) => Boolean(v.shareCode))
+                .slice(0, 3)
+                .map((v) => (
+                  <button
+                    key={`code-${v.id}`}
+                    type="button"
+                    onClick={() => setQuery(v.shareCode!)}
+                    className="min-h-[38px] rounded-xl border border-[#1D2B4F]/25 bg-[#F2F4F9] px-3.5 font-mono text-xs font-semibold text-[#1D2B4F] hover:border-[#1D2B4F]"
+                  >
+                    {v.shareCode}
+                  </button>
+                ))}
+              {mainGroups.slice(0, 3).map((g) => (
                 <button
                   key={g.id}
                   type="button"
@@ -208,7 +245,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   {g.mainDesignCode}
                 </button>
               ))}
-              {allVariants.slice(0, 5).map((v) => (
+              {allVariants.slice(0, 4).map((v) => (
                 <button
                   key={v.id}
                   type="button"

@@ -178,6 +178,183 @@ export async function compressImageFile(
   }
 }
 
+export function formatWatermarkCode(code: string): string {
+  const clean = code.trim();
+  if (!clean) return '';
+  if (/^f-/i.test(clean)) {
+    return `f-${clean.slice(2).trim()}`;
+  }
+  return `f-${clean}`;
+}
+
+/**
+ * Generates a unique 6-digit f-XXXXXX photo code separate from the internal Design Number.
+ */
+export function generateUniqueShareCode(
+  existingShareCodes: Set<string>,
+  avoidDesignNumbers?: Set<string>,
+): string {
+  for (let attempt = 0; attempt < 500; attempt++) {
+    const num = Math.floor(100000 + Math.random() * 900000);
+    const digits = String(num);
+    const candidate = `f-${digits}`;
+    const lowerCandidate = candidate.toLowerCase();
+    if (existingShareCodes.has(lowerCandidate)) continue;
+    if (avoidDesignNumbers && (avoidDesignNumbers.has(digits) || avoidDesignNumbers.has(lowerCandidate))) {
+      continue;
+    }
+    existingShareCodes.add(lowerCandidate);
+    return candidate;
+  }
+  // Extremely unlikely fallback with timestamp tail
+  const fallback = `f-${String(Date.now()).slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
+  existingShareCodes.add(fallback.toLowerCase());
+  return fallback;
+}
+
+/**
+ * Stamps a clean PNG-style unique code (e.g. "f-482913") with NO background box
+ * onto the bottom-left corner of the image pixels (white text with subtle dark
+ * outline + soft shadow so it stays readable on both white and dark fabrics).
+ */
+export async function stampDesignNumberOnImage(
+  source: CompressedImageResult | Blob | File,
+  shareCode: string,
+): Promise<CompressedImageResult> {
+  const label = formatWatermarkCode(shareCode);
+  const inputBlob =
+    source instanceof Blob ? source : source.blob;
+
+  if (!label) {
+    if (!(source instanceof Blob)) return source;
+    const raw = await source.arrayBuffer();
+    return {
+      blob: new Blob([raw], { type: source.type || 'image/jpeg' }),
+      bytes: raw,
+      mimeType: source.type || 'image/jpeg',
+      width: 0,
+      height: 0,
+      sizeBytes: raw.byteLength,
+    };
+  }
+
+  const decoded = await decodeImageFast(inputBlob);
+  try {
+    const w = Math.max(1, decoded.width);
+    const h = Math.max(1, decoded.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas context unavailable');
+
+    ctx.drawImage(decoded.source, 0, 0, w, h);
+
+    // Proportional transparent PNG-style text at bottom-left corner (no background box)
+    const minDim = Math.min(w, h);
+    let fontSize = Math.max(16, Math.min(44, Math.round(minDim * 0.04)));
+    ctx.font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
+
+    // Shrink font slightly if the code string is unusually long
+    const maxTextWidth = w * 0.65;
+    let textWidth = ctx.measureText(label).width;
+    while (textWidth > maxTextWidth && fontSize > 12) {
+      fontSize -= 2;
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
+      textWidth = ctx.measureText(label).width;
+    }
+
+    const marginX = Math.max(10, Math.round(minDim * 0.028));
+    const marginY = Math.max(10, Math.round(minDim * 0.026));
+    const tx = marginX;
+    const ty = h - marginY;
+
+    ctx.save();
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'left';
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+
+    // Subtle soft shadow + crisp thin dark outline for readability on light & dark photos
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = Math.max(3, Math.round(fontSize * 0.22));
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 1;
+
+    ctx.lineWidth = Math.max(2.5, Math.round(fontSize * 0.14));
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.strokeText(label, tx, ty);
+
+    // Clean white foreground text with no box behind it
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(label, tx, ty);
+    ctx.restore();
+
+    let bytes: ArrayBuffer;
+    let blob: Blob;
+    try {
+      blob = await withTimeout(
+        new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob(
+            (res) => {
+              if (res) resolve(res);
+              else reject(new Error('toBlob returned null'));
+            },
+            'image/jpeg',
+            0.82,
+          );
+        }),
+        2500,
+        'Watermark encode',
+      );
+      bytes = await blob.arrayBuffer();
+    } catch {
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const u8 = dataUrlToUint8Array(dataUrl);
+      bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+      blob = new Blob([bytes], { type: 'image/jpeg' });
+    }
+
+    return {
+      blob,
+      bytes,
+      mimeType: 'image/jpeg',
+      width: w,
+      height: h,
+      sizeBytes: bytes.byteLength,
+    };
+  } finally {
+    decoded.cleanup();
+  }
+}
+
+/**
+ * Returns a Blob guaranteed to carry the bottom-left unique f- code stamp
+ * without double-stamping photos that were already watermarked with this exact code.
+ */
+export async function ensureWatermarkedBlob(
+  photo: { blob?: Blob | null; bytes?: ArrayBuffer | Uint8Array | null; mimeType?: string; watermarkedCode?: string },
+  shareCode: string,
+): Promise<Blob | null> {
+  const baseBlob = getPhotoBlob(photo);
+  if (!baseBlob) return null;
+  const formatted = formatWatermarkCode(shareCode);
+  if (!formatted) return baseBlob;
+  if (
+    photo.watermarkedCode &&
+    photo.watermarkedCode.trim().toLowerCase() === formatted.toLowerCase()
+  ) {
+    return baseBlob;
+  }
+  try {
+    const stamped = await stampDesignNumberOnImage(baseBlob, formatted);
+    return stamped.blob;
+  } catch {
+    return baseBlob;
+  }
+}
+
 export function getPhotoBlob(
   photo:
     | {

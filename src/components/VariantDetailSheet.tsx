@@ -4,10 +4,12 @@ import {
   ArrowLeft,
   Camera,
   Check,
+  Copy,
   ImagePlus,
   Maximize2,
   Pencil,
   Plus,
+  Share2,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -15,6 +17,7 @@ import {
   addPhotosToVariant,
   deletePhoto,
   deleteVariant,
+  ensureVariantShareCode,
   setCoverPhoto,
   setMainDesignCoverVariant,
   updateVariant,
@@ -22,7 +25,15 @@ import {
 import type { LanguageMode, VariantWithDetails } from '../types/catalogue';
 import { COLOR_PRESETS, guessColorHex } from '../utils/colors';
 import { t } from '../utils/i18n';
-import { formatBytes, formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
+import {
+  ensureWatermarkedBlob,
+  formatBytes,
+  formatPrice,
+  formatShortDate,
+  formatWatermarkCode,
+  parsePriceInput,
+  triggerBlobDownload,
+} from '../utils/imageUtils';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -251,7 +262,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                 </button>
               ) : null}
               {variant.photos.length > 1 ? (
-                <div className="absolute bottom-3 left-3 rounded-lg bg-black/60 px-2.5 py-1 text-xs font-medium text-white tabular-nums backdrop-blur-sm">
+                <div className="absolute top-3 right-3 rounded-lg bg-black/60 px-2.5 py-1 text-xs font-medium text-white tabular-nums backdrop-blur-sm">
                   {activePhotoIndex + 1} / {variant.photos.length}
                 </div>
               ) : null}
@@ -305,6 +316,43 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                 <Camera className="h-4 w-4 text-[#1D2B4F]" />
                 <span>{t('takePhoto', lang, true)}</span>
               </button>
+
+              {activePhoto ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void (async () => {
+                      const rawCode =
+                        variant.shareCode && /^f-\d{6,}$/i.test(variant.shareCode.trim())
+                          ? variant.shareCode
+                          : await ensureVariantShareCode(variant.id);
+                      const tag = formatWatermarkCode(rawCode);
+                      const blob = await ensureWatermarkedBlob(activePhoto, tag);
+                      if (!blob) return;
+                      const fileName = `${tag}_${variant.colorName.trim().replace(/\s+/g, '_')}.jpg`;
+                      try {
+                        const file = new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+                        if (navigator.share && navigator.canShare?.({ files: [file] })) {
+                          await navigator.share({
+                            title: tag,
+                            text: `${tag} · ${variant.colorName}`,
+                            files: [file],
+                          });
+                          return;
+                        }
+                      } catch (err) {
+                        if (err instanceof DOMException && err.name === 'AbortError') return;
+                      }
+                      triggerBlobDownload(blob, fileName);
+                      onNotify(`Saved stamped photo (${tag}).`);
+                    })();
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1D2B4F] px-4 text-xs font-semibold text-white hover:bg-[#15203B] transition-colors"
+                >
+                  <Share2 className="h-4 w-4" />
+                  <span>Share</span>
+                </button>
+              ) : null}
 
               {activePhoto && activePhotoIndex > 0 ? (
                 <button
@@ -542,9 +590,34 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                       </span>
                     ) : null}
                   </div>
-                  <div className="mt-2 flex items-center gap-2 text-base font-medium text-[#3A3E47]">
-                    <ColorDot hex={variant.colorHex} size="lg" />
-                    <span>{variant.colorName}</span>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-base font-medium text-[#3A3E47]">
+                      <ColorDot hex={variant.colorHex} size="lg" />
+                      <span>{variant.colorName}</span>
+                    </div>
+                    {variant.shareCode ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const code = formatWatermarkCode(variant.shareCode!);
+                          if (navigator.clipboard?.writeText) {
+                            void navigator.clipboard.writeText(code).then(
+                              () => onNotify(`Copied code: ${code}`),
+                              () => onNotify(`Photo code: ${code}`),
+                            );
+                          } else {
+                            onNotify(`Photo code: ${code}`);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D2B4F]/20 bg-[#F2F4F9] px-2.5 py-1 text-xs font-semibold text-[#1D2B4F] hover:bg-[#E7EBF4] transition-colors"
+                        title="Copy unique photo code"
+                      >
+                        <span className="font-mono tabular-nums">
+                          {formatWatermarkCode(variant.shareCode)}
+                        </span>
+                        <Copy className="h-3.5 w-3.5 opacity-75" />
+                      </button>
+                    ) : null}
                   </div>
                 </div>
 
@@ -662,6 +735,8 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
           photos={variant.photos}
           initialIndex={activePhotoIndex}
           designNumber={variant.designNumber}
+          shareCode={variant.shareCode}
+          onResolveShareCode={() => ensureVariantShareCode(variant.id)}
           mainDesignCode={variant.mainDesign.mainDesignCode}
           colorName={variant.colorName}
           colorHex={variant.colorHex}

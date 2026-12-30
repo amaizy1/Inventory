@@ -9,6 +9,9 @@ import type {
 import {
   compressImageFile,
   createId,
+  formatWatermarkCode,
+  generateUniqueShareCode,
+  stampDesignNumberOnImage,
   type CompressedImageResult,
 } from '../utils/imageUtils';
 
@@ -45,6 +48,63 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
+export async function ensureMissingShareCodes(): Promise<void> {
+  const allVariants = await db.variants.toArray();
+  if (allVariants.length === 0) return;
+
+  const usedCodes = new Set<string>();
+  const designNumbers = new Set<string>();
+  for (const v of allVariants) {
+    designNumbers.add(v.designNumber.trim().toLowerCase());
+    if (v.shareCode && /^f-\S+/i.test(v.shareCode.trim())) {
+      usedCodes.add(formatWatermarkCode(v.shareCode).toLowerCase());
+    }
+  }
+
+  const updates: { id: string; shareCode: string }[] = [];
+  for (const v of allVariants) {
+    const cleanExisting = v.shareCode ? v.shareCode.trim() : '';
+    const isValidFormat = /^f-\d{6,}$/i.test(cleanExisting);
+    const sameAsDesignNo =
+      cleanExisting.replace(/^f-/i, '').toLowerCase() === v.designNumber.trim().toLowerCase();
+    if (!isValidFormat || sameAsDesignNo) {
+      const shareCode = generateUniqueShareCode(usedCodes, designNumbers);
+      updates.push({ id: v.id, shareCode });
+    }
+  }
+
+  if (updates.length > 0) {
+    await db.transaction('rw', db.variants, async () => {
+      for (const item of updates) {
+        await db.variants.update(item.id, { shareCode: item.shareCode });
+      }
+    });
+  }
+}
+
+export async function ensureVariantShareCode(variantId: string): Promise<string> {
+  const variant = await db.variants.get(variantId);
+  if (!variant) throw new Error('Design variant not found.');
+  if (variant.shareCode && /^f-\d{6,}$/i.test(variant.shareCode.trim())) {
+    const clean = formatWatermarkCode(variant.shareCode);
+    if (clean.replace(/^f-/i, '').toLowerCase() !== variant.designNumber.trim().toLowerCase()) {
+      return clean;
+    }
+  }
+  const allVariants = await db.variants.toArray();
+  const usedCodes = new Set<string>();
+  const designNos = new Set<string>();
+  for (const v of allVariants) {
+    designNos.add(v.designNumber.trim().toLowerCase());
+    if (v.shareCode && /^f-\d{6,}$/i.test(v.shareCode.trim())) {
+      usedCodes.add(formatWatermarkCode(v.shareCode).toLowerCase());
+    }
+  }
+  const shareCode = generateUniqueShareCode(usedCodes, designNos);
+  await db.variants.update(variantId, { shareCode });
+  return shareCode;
+}
+
 export async function ensureInitialSeed(): Promise<void> {
   if (!db.isOpen()) {
     await db.open();
@@ -54,6 +114,7 @@ export async function ensureInitialSeed(): Promise<void> {
   if (!existing) {
     await db.meta.put({ key: 'initialized_v1', value: 'true' });
   }
+  await ensureMissingShareCodes();
 }
 
 export async function findDuplicateDesignNumber(
@@ -106,6 +167,7 @@ async function resolveVariantPhotos(
   vInput: NewVariantInput,
   variantId: string,
   mainDesignId: string,
+  shareCode: string,
   baseTs: number,
 ): Promise<DesignPhoto[]> {
   let items: ReadyPhotoInput[];
@@ -120,17 +182,39 @@ async function resolveVariantPhotos(
     );
   }
 
-  return items.map((item, pIdx) => ({
+  const designNumber = vInput.designNumber.trim();
+  const formattedCode = formatWatermarkCode(shareCode);
+  const stampedItems = await Promise.all(
+    items.map(async (item) => {
+      try {
+        const stamped = await stampDesignNumberOnImage(item.compressed, formattedCode);
+        return {
+          fileName: item.fileName,
+          compressed: stamped,
+          watermarkedCode: formattedCode,
+        };
+      } catch {
+        return {
+          fileName: item.fileName,
+          compressed: item.compressed,
+          watermarkedCode: undefined,
+        };
+      }
+    }),
+  );
+
+  return stampedItems.map((item, pIdx) => ({
     id: createId(),
     variantId,
     mainDesignId,
     bytes: item.compressed.bytes,
     mimeType: item.compressed.mimeType,
-    fileName: item.fileName || `${vInput.designNumber.trim()}_${pIdx + 1}.jpg`,
+    fileName: item.fileName || `${formattedCode || designNumber}_${pIdx + 1}.jpg`,
     sizeBytes: item.compressed.sizeBytes,
     width: item.compressed.width,
     height: item.compressed.height,
     sortOrder: pIdx,
+    watermarkedCode: item.watermarkedCode,
     createdAt: new Date(baseTs + pIdx).toISOString(),
   }));
 }
@@ -194,13 +278,25 @@ export async function createMainDesignWithVariants(input: {
     updatedAt: now,
   };
 
-  // Resolve/compress all variants' photos in parallel!
+  // Resolve unique share codes (f-XXXXXX) separate from internal design numbers
+  const usedShareCodes = new Set<string>();
+  const avoidDesignNumbers = new Set<string>();
+  for (const v of allVariants) {
+    avoidDesignNumbers.add(v.designNumber.trim().toLowerCase());
+    if (v.shareCode) usedShareCodes.add(formatWatermarkCode(v.shareCode).toLowerCase());
+  }
+  for (const v of input.variants) {
+    avoidDesignNumbers.add(v.designNumber.trim().toLowerCase());
+  }
+
   const variantsToAdd: DesignVariant[] = input.variants.map((vInput, i) => {
     const ts = new Date(nowMs + i).toISOString();
+    const shareCode = generateUniqueShareCode(usedShareCodes, avoidDesignNumbers);
     return {
       id: createId(),
       mainDesignId,
       designNumber: vInput.designNumber.trim(),
+      shareCode,
       colorName: vInput.colorName.trim() || 'Unspecified',
       colorHex: vInput.colorHex || '#64748B',
       price: vInput.price ?? input.price,
@@ -210,9 +306,16 @@ export async function createMainDesignWithVariants(input: {
     };
   });
 
+  // Resolve/compress all variants' photos in parallel!
   const photoBatches = await Promise.all(
     input.variants.map((vInput, i) =>
-      resolveVariantPhotos(vInput, variantsToAdd[i].id, mainDesignId, nowMs + i * 10),
+      resolveVariantPhotos(
+        vInput,
+        variantsToAdd[i].id,
+        mainDesignId,
+        variantsToAdd[i].shareCode ?? '',
+        nowMs + i * 10,
+      ),
     ),
   );
   const photosToAdd = photoBatches.flat();
@@ -266,13 +369,25 @@ export async function addVariantsToMainDesign(
     }
   }
 
+  const usedShareCodes = new Set<string>();
+  const avoidDesignNumbers = new Set<string>();
+  for (const v of allVariants) {
+    avoidDesignNumbers.add(v.designNumber.trim().toLowerCase());
+    if (v.shareCode) usedShareCodes.add(formatWatermarkCode(v.shareCode).toLowerCase());
+  }
+  for (const v of variants) {
+    avoidDesignNumbers.add(v.designNumber.trim().toLowerCase());
+  }
+
   const nowMs = Date.now();
   const variantsToAdd: DesignVariant[] = variants.map((vInput, i) => {
     const ts = new Date(nowMs + i).toISOString();
+    const shareCode = generateUniqueShareCode(usedShareCodes, avoidDesignNumbers);
     return {
       id: createId(),
       mainDesignId,
       designNumber: vInput.designNumber.trim(),
+      shareCode,
       colorName: vInput.colorName.trim() || 'Unspecified',
       colorHex: vInput.colorHex || '#64748B',
       price: vInput.price ?? parent.price,
@@ -284,7 +399,13 @@ export async function addVariantsToMainDesign(
 
   const photoBatches = await Promise.all(
     variants.map((vInput, i) =>
-      resolveVariantPhotos(vInput, variantsToAdd[i].id, mainDesignId, nowMs + i * 10),
+      resolveVariantPhotos(
+        vInput,
+        variantsToAdd[i].id,
+        mainDesignId,
+        variantsToAdd[i].shareCode ?? '',
+        nowMs + i * 10,
+      ),
     ),
   );
   const photosToAdd = photoBatches.flat();
@@ -366,31 +487,51 @@ export async function addPhotosToVariant(variantId: string, files: File[]): Prom
   const variant = await db.variants.get(variantId);
   if (!variant) throw new Error('Design variant not found.');
 
+  let shareCode = variant.shareCode ? formatWatermarkCode(variant.shareCode) : '';
+  if (!/^f-\d{6,}$/i.test(shareCode)) {
+    const allVariants = await db.variants.toArray();
+    const usedCodes = new Set<string>();
+    const designNos = new Set<string>();
+    for (const v of allVariants) {
+      designNos.add(v.designNumber.trim().toLowerCase());
+      if (v.shareCode) usedCodes.add(formatWatermarkCode(v.shareCode).toLowerCase());
+    }
+    shareCode = generateUniqueShareCode(usedCodes, designNos);
+    await db.variants.update(variantId, { shareCode });
+  }
+
   const existing = await db.photos.where('variantId').equals(variantId).toArray();
   const maxOrder = existing.reduce((max, p) => Math.max(max, p.sortOrder), -1);
 
   const compressedList = await Promise.all(
-    files.map(async (file, i) => ({
-      file,
-      compressed: await compressImageFile(file),
-      idx: i,
-    })),
+    files.map(async (file, i) => {
+      const base = await compressImageFile(file);
+      try {
+        const stamped = await stampDesignNumberOnImage(base, shareCode);
+        return { file, compressed: stamped, watermarkedCode: shareCode, idx: i };
+      } catch {
+        return { file, compressed: base, watermarkedCode: undefined, idx: i };
+      }
+    }),
   );
 
   const nowMs = Date.now();
-  const newPhotos: DesignPhoto[] = compressedList.map(({ file, compressed, idx }) => ({
-    id: createId(),
-    variantId,
-    mainDesignId: variant.mainDesignId,
-    bytes: compressed.bytes,
-    mimeType: compressed.mimeType,
-    fileName: file.name || `${variant.designNumber}_${maxOrder + idx + 2}.jpg`,
-    sizeBytes: compressed.sizeBytes,
-    width: compressed.width,
-    height: compressed.height,
-    sortOrder: maxOrder + idx + 1,
-    createdAt: new Date(nowMs + idx).toISOString(),
-  }));
+  const newPhotos: DesignPhoto[] = compressedList.map(
+    ({ file, compressed, watermarkedCode, idx }) => ({
+      id: createId(),
+      variantId,
+      mainDesignId: variant.mainDesignId,
+      bytes: compressed.bytes,
+      mimeType: compressed.mimeType,
+      fileName: file.name || `${shareCode}_${maxOrder + idx + 2}.jpg`,
+      sizeBytes: compressed.sizeBytes,
+      width: compressed.width,
+      height: compressed.height,
+      sortOrder: maxOrder + idx + 1,
+      watermarkedCode,
+      createdAt: new Date(nowMs + idx).toISOString(),
+    }),
+  );
 
   await db.transaction('rw', db.photos, db.variants, async () => {
     await db.photos.bulkPut(newPhotos);

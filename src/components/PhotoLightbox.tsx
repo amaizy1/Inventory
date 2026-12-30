@@ -4,19 +4,26 @@ import {
   ChevronRight,
   Download,
   RotateCcw,
+  Share2,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import type { DesignPhoto } from '../types/catalogue';
 import { useBlobUrl } from '../hooks/useBlobUrl';
-import { triggerBlobDownload } from '../utils/imageUtils';
+import {
+  ensureWatermarkedBlob,
+  formatWatermarkCode,
+  triggerBlobDownload,
+} from '../utils/imageUtils';
 import { ColorDot } from './ColorDot';
 
 interface PhotoLightboxProps {
   photos: DesignPhoto[];
   initialIndex: number;
   designNumber: string;
+  shareCode?: string;
+  onResolveShareCode?: () => Promise<string>;
   mainDesignCode: string;
   colorName: string;
   colorHex: string;
@@ -30,6 +37,8 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   photos,
   initialIndex,
   designNumber,
+  shareCode,
+  onResolveShareCode,
   mainDesignCode,
   colorName,
   colorHex,
@@ -189,9 +198,50 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
     dragRef.current.active = false;
   };
 
-  const handleDownload = () => {
-    if (!activePhoto?.blob) return;
-    triggerBlobDownload(activePhoto.blob, activePhoto.fileName || `${designNumber}_${colorName}.jpg`);
+  const getEffectiveCode = async (): Promise<string> => {
+    if (shareCode && /^f-\d{6,}$/i.test(shareCode.trim())) {
+      return formatWatermarkCode(shareCode);
+    }
+    if (onResolveShareCode) {
+      const resolved = await onResolveShareCode();
+      return formatWatermarkCode(resolved);
+    }
+    return shareCode ? formatWatermarkCode(shareCode) : '';
+  };
+
+  const buildFileName = (tag: string) => {
+    const safeTag = tag || 'photo';
+    return `${safeTag}_${colorName.trim().replace(/\s+/g, '_')}.jpg`;
+  };
+
+  const handleDownload = async () => {
+    if (!activePhoto) return;
+    const tag = await getEffectiveCode();
+    const blob = await ensureWatermarkedBlob(activePhoto, tag);
+    if (!blob) return;
+    triggerBlobDownload(blob, buildFileName(tag));
+  };
+
+  const handleShare = async () => {
+    if (!activePhoto) return;
+    const tag = await getEffectiveCode();
+    const blob = await ensureWatermarkedBlob(activePhoto, tag);
+    if (!blob) return;
+    const fileName = buildFileName(tag);
+    try {
+      const file = new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          title: tag || 'Design Photo',
+          text: tag ? `${tag} · ${colorName}` : colorName,
+          files: [file],
+        });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    }
+    triggerBlobDownload(blob, fileName);
   };
 
   if (!activePhoto) return null;
@@ -222,7 +272,15 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={handleDownload}
+            onClick={() => void handleShare()}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-white/90 hover:bg-white/10 active:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-white"
+            aria-label="Share photo"
+          >
+            <Share2 className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleDownload()}
             className="flex h-11 w-11 items-center justify-center rounded-full text-white/85 hover:bg-white/10 active:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-white"
             aria-label="Download photo"
           >

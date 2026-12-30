@@ -29,6 +29,7 @@ export interface DesignVariant {
   id: string;
   mainDesignId: string;
   designNumber: string;
+  shareCode?: string;
   colorName: string;
   colorHex: string;
   price?: number;
@@ -49,6 +50,7 @@ export interface DesignPhoto {
   width: number;
   height: number;
   sortOrder: number;
+  watermarkedCode?: string;
   createdAt: string;
 }
 
@@ -78,6 +80,7 @@ export interface BackupManifestPhoto {
   width: number;
   height: number;
   sortOrder: number;
+  watermarkedCode?: string;
   createdAt: string;
   path?: string;
   dataUrl?: string;
