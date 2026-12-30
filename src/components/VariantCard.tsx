@@ -42,29 +42,52 @@ export const VariantCard: React.FC<VariantCardProps> = ({
         ) : null}
       </div>
 
-      <div className="flex flex-col gap-0.5 px-2.5 py-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[15px] font-bold tracking-tight text-[#14161A] tabular-nums truncate">
-            {variant.designNumber}
+      <div className="flex flex-1 flex-col gap-1 px-2.5 pt-2 pb-2.5">
+        {/* Line 1: Clean 2-line Title (or Design No. if untitled) */}
+        <div className="flex items-start justify-between gap-1.5 min-w-0">
+          <span
+            className={`text-[13px] leading-[1.3] text-[#555963] ${
+              variant.mainDesign.title
+                ? 'font-medium line-clamp-2 break-words'
+                : 'font-mono font-semibold truncate'
+            }`}
+          >
+            {variant.mainDesign.title ? variant.mainDesign.title : variant.designNumber}
           </span>
-          {priceText ? (
-            <span className="font-mono text-[13px] font-bold text-[#1D2B4F] tabular-nums shrink-0">
-              {priceText}
-            </span>
-          ) : showMainCode ? (
+          {!variant.mainDesign.title && showMainCode ? (
             <span className="font-mono text-[11px] font-medium text-[#7F8594] tabular-nums shrink-0">
               {variant.mainDesign.mainDesignCode}
             </span>
           ) : null}
         </div>
-        <div className="flex items-center justify-between gap-1.5 min-w-0">
+
+        {/* Line 2: Bold Large Price (Meesho hierarchy) + Design No. */}
+        {priceText ? (
+          <div className="mt-auto flex items-baseline justify-between gap-2 min-w-0">
+            <span className="text-[19px] font-bold leading-tight tracking-tight text-[#14161A] tabular-nums">
+              {priceText}
+            </span>
+            {variant.mainDesign.title ? (
+              <span className="font-mono text-[11px] font-semibold text-[#555963] tabular-nums truncate">
+                {variant.designNumber}
+              </span>
+            ) : null}
+          </div>
+        ) : (
+          <span className="font-mono text-[16px] font-bold leading-tight tracking-tight text-[#14161A] tabular-nums truncate">
+            {variant.designNumber}
+          </span>
+        )}
+
+        {/* Line 3: Color Dot + Name (+ Main ID when titled) */}
+        <div className="mt-0.5 flex items-center justify-between gap-1.5 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <ColorDot hex={variant.colorHex} size="sm" />
-            <span className="text-[13px] font-medium text-[#555963] truncate">
+            <span className="text-[11px] font-medium text-[#6B7280] truncate">
               {variant.colorName}
             </span>
           </div>
-          {priceText && showMainCode ? (
+          {variant.mainDesign.title && showMainCode ? (
             <span className="font-mono text-[11px] font-medium text-[#7F8594] tabular-nums shrink-0">
               {variant.mainDesign.mainDesignCode}
             </span>
