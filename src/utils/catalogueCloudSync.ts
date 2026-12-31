@@ -582,26 +582,60 @@ export async function fetchCloudPhotoForOrderLink(
     }
     const cleanPrint = (printNumber || '').trim();
     if (cleanPrint) {
-      const snap = await getDocs(
-        query(collection(firestoreDb, VARIANTS_COL), where('shareCode', '==', cleanPrint), limit(1)),
+      const stripped = cleanPrint.replace(/^f-/i, '').trim();
+      const codeCandidates = Array.from(
+        new Set(
+          [
+            cleanPrint.toLowerCase(),
+            cleanPrint.toUpperCase(),
+            cleanPrint,
+            stripped ? `f-${stripped.toLowerCase()}` : '',
+            stripped ? `F-${stripped.toUpperCase()}` : '',
+          ].filter(Boolean),
+        ),
       );
-      if (!snap.empty) {
-        const vDoc = snap.docs[0];
-        const d = vDoc.data() as Record<string, unknown>;
+      const designCandidates = Array.from(
+        new Set([cleanPrint, cleanPrint.toLowerCase(), cleanPrint.toUpperCase(), stripped].filter(Boolean)),
+      );
+
+      let matchedDoc: { id: string; data: Record<string, unknown> } | null = null;
+      for (const candidate of codeCandidates) {
+        const snap = await getDocs(
+          query(collection(firestoreDb, VARIANTS_COL), where('shareCode', '==', candidate), limit(1)),
+        );
+        if (!snap.empty) {
+          matchedDoc = { id: snap.docs[0].id, data: snap.docs[0].data() as Record<string, unknown> };
+          break;
+        }
+      }
+      if (!matchedDoc) {
+        for (const candidate of designCandidates) {
+          const snap = await getDocs(
+            query(collection(firestoreDb, VARIANTS_COL), where('designNumber', '==', candidate), limit(1)),
+          );
+          if (!snap.empty) {
+            matchedDoc = { id: snap.docs[0].id, data: snap.docs[0].data() as Record<string, unknown> };
+            break;
+          }
+        }
+      }
+
+      if (matchedDoc) {
+        const d = matchedDoc.data;
         const mainDesignId = typeof d.mainDesignId === 'string' ? d.mainDesignId : '';
-        const photos = await fetchCloudVariantPhotos(vDoc.id);
+        const photos = await fetchCloudVariantPhotos(matchedDoc.id);
         if (photos[0]) {
-          return { photo: photos[0], variantId: vDoc.id, mainDesignId };
+          return { photo: photos[0], variantId: matchedDoc.id, mainDesignId };
         }
         if (typeof d.coverThumbDataUrl === 'string') {
           const decoded = dataUrlToBytesAndBlob(d.coverThumbDataUrl);
           if (decoded) {
             return {
-              variantId: vDoc.id,
+              variantId: matchedDoc.id,
               mainDesignId,
               photo: {
-                id: `thumb-${vDoc.id}`,
-                variantId: vDoc.id,
+                id: `thumb-${matchedDoc.id}`,
+                variantId: matchedDoc.id,
                 mainDesignId,
                 blob: decoded.blob,
                 bytes: decoded.bytes,

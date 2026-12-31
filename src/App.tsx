@@ -599,6 +599,64 @@ export default function App() {
     ? (groupById.get(shareVariant.mainDesign.id)?.variants ?? [shareVariant])
     : [];
 
+  // Deep-link support for clean short product links (/p/F-208506, /?p=F-208506, /?v=<variantId>)
+  const deepLinkTargetRef = useRef<{ p: string; v: string; isPath: boolean } | null>(null);
+  const deepLinkInitializedRef = useRef(false);
+  if (!deepLinkInitializedRef.current && typeof window !== 'undefined') {
+    deepLinkInitializedRef.current = true;
+    const pathMatch = /^\/p\/([^/?#]+)$/i.exec(window.location.pathname || '');
+    const params = new URLSearchParams(window.location.search);
+    const pParam = (
+      params.get('p') || (pathMatch ? decodeURIComponent(pathMatch[1]) : '')
+    ).trim();
+    const vParam = (params.get('v') || '').trim();
+    if (pParam || vParam) {
+      deepLinkTargetRef.current = { p: pParam, v: vParam, isPath: Boolean(pathMatch) };
+    }
+  }
+
+  useEffect(() => {
+    const target = deepLinkTargetRef.current;
+    if (!target || publicOrderPayload) return;
+    if (allVariants.length === 0) return;
+
+    let matched = target.v ? variantById.get(target.v) : undefined;
+    if (!matched && target.p) {
+      const needle = target.p.toLowerCase();
+      const needleWithF = needle.startsWith('f-') ? needle : `f-${needle}`;
+      matched =
+        allVariants.find((item) => (item.shareCode || '').trim().toLowerCase() === needle) ||
+        allVariants.find((item) => (item.shareCode || '').trim().toLowerCase() === needleWithF) ||
+        allVariants.find((item) => (item.designNumber || '').trim().toLowerCase() === needle) ||
+        variantById.get(target.p);
+    }
+
+    if (matched) {
+      deepLinkTargetRef.current = null;
+      setSelectedVariantId(matched.id);
+      try {
+        const params = new URLSearchParams(window.location.search);
+        params.delete('p');
+        params.delete('v');
+        const nextQs = params.toString();
+        const cleanPath = target.isPath ? '/' : window.location.pathname;
+        const nextUrl = `${cleanPath}${nextQs ? `?${nextQs}` : ''}${window.location.hash}`;
+        window.history.replaceState(
+          {
+            __gdc: true,
+            depth: depthRef.current,
+            ...navStateRef.current,
+            selectedVariantId: matched.id,
+          },
+          '',
+          nextUrl,
+        );
+      } catch {
+        // Ignore history restrictions
+      }
+    }
+  }, [allVariants, variantById, publicOrderPayload]);
+
   const categories = useMemo(() => {
     const usedCats = effectiveMainDesigns.map((m) => m.category ?? '').filter(Boolean);
     const baseCats =

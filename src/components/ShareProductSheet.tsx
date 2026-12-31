@@ -25,6 +25,7 @@ import {
   buildPlatformShareUrls,
   buildProductOrderUrl,
   buildPublicOrderPayload,
+  buildShortProductUrl,
   buildSocialCaption,
   copyTextSafe,
   formatDisplayPrintNumber,
@@ -115,12 +116,18 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
       ? { ...variant, shareCode: resolvedShareCode }
       : variant;
     const payload = buildPublicOrderPayload(effectiveVariant, siblingVariants, sellerSettings);
-    return buildProductOrderUrl(payload);
-  }, [variant, siblingVariants, sellerSettings, resolvedShareCode]);
+    return buildProductOrderUrl(payload, activePhoto?.id);
+  }, [variant, siblingVariants, sellerSettings, resolvedShareCode, activePhoto?.id]);
+
+  const shortProductUrl = useMemo(() => {
+    if (!variant) return '';
+    const code = resolvedShareCode || formatDisplayPrintNumber(variant.shareCode, variant.designNumber);
+    return buildShortProductUrl(code, variant.id);
+  }, [variant, resolvedShareCode]);
 
   const trimmedCustomUrl = customShortUrl.trim();
   const isCustomShortValid = /^https?:\/\/\S+$/i.test(trimmedCustomUrl);
-  const orderUrl = isCustomShortValid ? trimmedCustomUrl : builtInOrderUrl;
+  const orderUrl = isCustomShortValid ? trimmedCustomUrl : shortProductUrl;
 
   const generatedCaption = useMemo(() => {
     if (!variant) return '';
@@ -264,12 +271,60 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
   };
 
   const handleFacebookShare = async () => {
+    if (activePhoto) {
+      setBusyAction('facebook');
+      try {
+        const prepared = await prepareShareFile();
+        if (prepared) {
+          void copyTextSafe(caption);
+          const result = await shareFullPhotoNative({
+            file: prepared.file,
+            title: `${productName} (${printNumber})`,
+            text: caption,
+          });
+          if (result === 'shared') {
+            onNotify('Full photo ready! Pick Facebook Feed/Story & paste the copied caption.');
+            return;
+          }
+          if (result === 'cancelled') return;
+        }
+      } finally {
+        setBusyAction(null);
+      }
+    }
     await copyTextSafe(caption);
     openExternalLinkSafe(platformUrls.facebook);
-    onNotify('Caption copied. Attach the full photo in Facebook if needed.');
+    onNotify('Caption copied & Facebook link preview opened.');
   };
 
-  const handleTelegramShare = () => {
+  const handleFacebookLinkCard = async () => {
+    await copyTextSafe(caption);
+    openExternalLinkSafe(platformUrls.facebook);
+    onNotify('Caption copied & opened Facebook link preview card.');
+  };
+
+  const handleTelegramShare = async () => {
+    if (activePhoto) {
+      setBusyAction('telegram');
+      try {
+        const prepared = await prepareShareFile();
+        if (prepared) {
+          void copyTextSafe(caption);
+          const result = await shareFullPhotoNative({
+            file: prepared.file,
+            title: `${productName} (${printNumber})`,
+            text: caption,
+          });
+          if (result === 'shared') {
+            onNotify('Full photo & caption ready! Choose Telegram and press Send.');
+            return;
+          }
+          if (result === 'cancelled') return;
+        }
+      } finally {
+        setBusyAction(null);
+      }
+    }
     openExternalLinkSafe(platformUrls.telegram);
     onNotify('Opened Telegram share.');
   };
@@ -460,19 +515,21 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleTelegramShare}
-                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0284C7] px-2.5 text-xs font-bold text-white hover:bg-[#0369A1]"
+                disabled={Boolean(busyAction)}
+                onClick={() => void handleTelegramShare()}
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0284C7] px-2.5 text-xs font-bold text-white hover:bg-[#0369A1] disabled:opacity-60"
               >
                 <Send className="h-3.5 w-3.5 shrink-0" />
-                <span>Telegram</span>
+                <span>{busyAction === 'telegram' ? 'Preparing...' : 'Telegram'}</span>
               </button>
               <button
                 type="button"
+                disabled={Boolean(busyAction)}
                 onClick={() => void handleFacebookShare()}
-                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1877F2] px-2.5 text-xs font-bold text-white hover:bg-[#166FE5]"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1877F2] px-2.5 text-xs font-bold text-white hover:bg-[#166FE5] disabled:opacity-60"
               >
-                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                <span>Facebook</span>
+                <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>{busyAction === 'facebook' ? 'Preparing...' : 'Facebook'}</span>
               </button>
               <button
                 type="button"
@@ -484,10 +541,20 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={() => void handleFacebookLinkCard()}
+              className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4D7DF] bg-[#F8F8FA] px-3 text-[11px] font-semibold text-[#1D2B4F] hover:bg-[#EEF2FF] transition-colors"
+            >
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              <span>Share Clickable Link Card on Facebook (Preview Photo)</span>
+            </button>
+
             <p className="text-[11px] leading-relaxed text-[#7F8594]">
-              Note: Apps like Instagram &amp; WhatsApp may not attach both a clickable link and a
-              full photo in one step. We copy the caption automatically so you can paste it anytime,
-              and you must press Send manually inside the app.
+              Tip: Tapping Facebook / WhatsApp / Telegram / Instagram on mobile shares the{' '}
+              <strong className="text-[#3A3E47]">full uncropped photo</strong> directly and copies
+              your caption automatically. For clickable link cards with the photo preview, make sure
+              the product is synced live in Cloud Sync.
             </p>
           </section>
 
@@ -499,14 +566,14 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
                 <span>Unique Product Order Link</span>
               </h3>
               <span className="text-[10px] font-semibold text-[#047857] bg-[#ECFDF5] px-2 py-0.5 rounded-md tabular-nums">
-                {isCustomShortValid ? 'Custom Short Link' : `Short Link · ${orderUrl.length} chars`}
+                {isCustomShortValid ? 'Custom Short Link' : `Clean Link · ${orderUrl.length} chars`}
               </span>
             </div>
             <p className="text-[11px] text-[#7F8594]">
-              Compact database-free link with only product details (zero customer data). Opens the
-              order form in any mobile browser.
+              Clean, trustworthy product link with full photo preview — zero bank/UPI details in
+              the URL. Sync the product in Cloud Sync so customers can open it live.
             </p>
-            <div className="rounded-xl bg-[#F8F8FA] border border-[#E4E5EB] px-3 py-2 text-[11px] font-mono text-[#3A3E47] break-all max-h-20 overflow-y-auto">
+            <div className="rounded-xl bg-[#F8F8FA] border border-[#E4E5EB] px-3 py-2 text-xs font-mono font-semibold text-[#1D2B4F] break-all">
               {orderUrl}
             </div>
             <div className="grid grid-cols-2 gap-2">

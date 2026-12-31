@@ -75,8 +75,9 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   const [stateName, setStateName] = useState('');
   const [pinCode, setPinCode] = useState('');
 
-  // Optional local photo resolution (works when opened on seller's device or after customer attaches photo)
+  // Optional local/cloud photo resolution (works on seller device AND any external customer phone)
   const [localPhoto, setLocalPhoto] = useState<DesignPhoto | null>(null);
+  const [photoLoading, setPhotoLoading] = useState(true);
   const [matchedVariantIds, setMatchedVariantIds] = useState<{
     variantId: string;
     mainDesignId: string;
@@ -154,6 +155,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
         let resolvedVid = directVid;
         let resolvedMainId = '';
 
+        setPhotoLoading(true);
         if (!resolvedVid && targetPn) {
           const allVars = await db.variants.toArray();
           const match = allVars.find((v) => {
@@ -170,33 +172,34 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
           if (match) resolvedMainId = match.mainDesignId;
         }
 
-        if (!resolvedVid) {
-          if (!cancelled) {
-            setLocalPhoto(null);
-            setMatchedVariantIds(null);
+        if (resolvedVid) {
+          const photos = await db.photos.where('variantId').equals(resolvedVid).sortBy('sortOrder');
+          if (photos[0]) {
+            if (!cancelled) {
+              setLocalPhoto(photos[0]);
+              setMatchedVariantIds({ variantId: resolvedVid, mainDesignId: resolvedMainId });
+              setPhotoLoading(false);
+            }
+            return;
           }
-          return;
         }
 
-        const photos = await db.photos.where('variantId').equals(resolvedVid).sortBy('sortOrder');
-        if (photos[0]) {
-          if (!cancelled) {
-            setLocalPhoto(photos[0]);
-            setMatchedVariantIds({ variantId: resolvedVid, mainDesignId: resolvedMainId });
-          }
-          return;
-        }
-        // Fallback: fetch live product photo from Firestore for external customer phones
-        const cloudRes = await fetchCloudPhotoForOrderLink(resolvedVid, activeColor.pn || payload.pn);
+        // Always fetch live product photo from Firestore for external customer phones
+        const cloudRes = await fetchCloudPhotoForOrderLink(
+          resolvedVid || undefined,
+          activeColor.pn || payload.pn,
+        );
         if (!cancelled && cloudRes.photo) {
           setLocalPhoto(cloudRes.photo);
           setMatchedVariantIds({
-            variantId: cloudRes.variantId || resolvedVid,
-            mainDesignId: cloudRes.mainDesignId || resolvedMainId,
+            variantId: cloudRes.variantId || resolvedVid || '',
+            mainDesignId: cloudRes.mainDesignId || resolvedMainId || '',
           });
         } else if (!cancelled) {
           setLocalPhoto(null);
-          setMatchedVariantIds({ variantId: resolvedVid, mainDesignId: resolvedMainId });
+          setMatchedVariantIds(
+            resolvedVid ? { variantId: resolvedVid, mainDesignId: resolvedMainId } : null,
+          );
         }
       } catch {
         // Still attempt live cloud photo even if IndexedDB is unavailable/empty
@@ -216,6 +219,8 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
             setMatchedVariantIds(null);
           }
         }
+      } finally {
+        if (!cancelled) setPhotoLoading(false);
       }
     })();
     return () => {
@@ -654,6 +659,11 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
                 className="w-full flex items-center justify-center"
                 imgClassName="w-full max-h-[480px] object-contain"
               />
+            </div>
+          ) : photoLoading ? (
+            <div className="p-8 text-center space-y-2.5 bg-[#F8F9FC]">
+              <div className="mx-auto h-36 w-28 rounded-xl bg-[#E9EBF2] animate-pulse" />
+              <p className="text-xs font-medium text-[#7F8594]">Loading product photo...</p>
             </div>
           ) : (
             <div className="p-6 text-center space-y-3 bg-gradient-to-b from-[#F8F9FC] to-white">

@@ -487,9 +487,53 @@ export function decodeOrderLinkPayload(encoded: string): PublicOrderLinkPayload 
   }
 }
 
-export function buildProductOrderUrl(payload: PublicOrderLinkPayload): string {
+const SAFE_SHARE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const SAFE_SHORT_CODE_RE = /^[a-zA-Z0-9_-]{1,40}$/;
+const LIVE_STORE_FALLBACK_ORIGIN = 'https://inventory-swart-xi.vercel.app';
+
+export function getPublicStoreOrigin(): string {
+  if (typeof window === 'undefined') return LIVE_STORE_FALLBACK_ORIGIN;
+  const host = window.location.hostname.toLowerCase();
+  // AI Studio preview domains (*.run.app) are long, internal, and require login.
+  // Use the live public storefront domain so shared links look clean & trustworthy.
+  if (host.endsWith('.run.app') || host.endsWith('.aistudio.google.com')) {
+    return LIVE_STORE_FALLBACK_ORIGIN;
+  }
+  return window.location.origin;
+}
+
+export function buildShortProductUrl(printCode?: string, fallbackVariantId?: string): string {
+  const origin = getPublicStoreOrigin();
+  const rawCode = (printCode || '').trim().replace(/\s+/g, '-');
+  if (rawCode && SAFE_SHORT_CODE_RE.test(rawCode)) {
+    return `${origin}/p/${encodeURIComponent(rawCode.toUpperCase())}`;
+  }
+  const cleanVid = (fallbackVariantId || '').trim();
+  if (cleanVid && SAFE_SHARE_ID_RE.test(cleanVid)) {
+    return `${origin}/p/${encodeURIComponent(cleanVid)}`;
+  }
+  return origin;
+}
+
+export function buildProductOrderUrl(
+  payload: PublicOrderLinkPayload,
+  photoId?: string,
+): string {
   const encoded = encodeShortOrderPayload(payload);
-  const base = `${window.location.origin}${window.location.pathname}`;
+  const origin = window.location.origin;
+  const cleanVid = (payload.vid || '').trim();
+  const cleanPid = (photoId || '').trim();
+
+  if (cleanVid && SAFE_SHARE_ID_RE.test(cleanVid)) {
+    const params = new URLSearchParams();
+    params.set('v', cleanVid);
+    if (cleanPid && SAFE_SHARE_ID_RE.test(cleanPid)) {
+      params.set('p', cleanPid);
+    }
+    return `${origin}/share?${params.toString()}#o=${encoded}`;
+  }
+
+  const base = `${origin}${window.location.pathname}`;
   return `${base}#o=${encoded}`;
 }
 

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
+import ogImageHandler from './api/og/image.ts';
+import ogShareHandler from './api/og/share.ts';
 
 dotenv.config();
 
@@ -215,6 +217,22 @@ async function startServer() {
       }
     }
     res.json({ ok: true });
+  });
+
+  // Public OpenGraph product photo & social preview endpoints (read-only)
+  app.get('/api/og/image', (req: Request, res: Response) => {
+    void ogImageHandler(req, res);
+  });
+  app.get('/api/og/share', (req: Request, res: Response) => {
+    void ogShareHandler(req, res);
+  });
+  app.get('/share', (req: Request, res: Response) => {
+    void ogShareHandler(req, res);
+  });
+  app.get('/p/:code', (req: Request, res: Response) => {
+    const code = typeof req.params.code === 'string' ? req.params.code : '';
+    req.url = `/api/og/share?code=${encodeURIComponent(code)}`;
+    void ogShareHandler(req, res);
   });
 
   if (!IS_PROD) {
