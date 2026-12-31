@@ -5,6 +5,7 @@ import {
   createMainDesignWithVariants,
   type ReadyPhotoInput,
 } from '../db/catalogueDb';
+import { syncSingleMainDesignToCloud } from '../utils/catalogueCloudSync';
 import type {
   DesignVariant,
   GarmentDetails,
@@ -372,6 +373,9 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
             details: cleanGarmentDetails(details),
             variants: payloadVariants,
           });
+          void syncSingleMainDesignToCloud(createdMainId).catch(() => {
+            // Non-blocking: owner can also publish anytime from Settings
+          });
           onSaved(
             `Saved ${mainDesignCode.trim()} with ${payloadVariants.length} ${
               payloadVariants.length === 1 ? 'color' : 'colors'
@@ -380,6 +384,9 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
           );
         } else {
           await addVariantsToMainDesign(selectedMainId, payloadVariants);
+          void syncSingleMainDesignToCloud(selectedMainId).catch(() => {
+            // Non-blocking
+          });
           const parent = existingMainById.get(selectedMainId);
           onSaved(
             `Added ${payloadVariants.length} ${

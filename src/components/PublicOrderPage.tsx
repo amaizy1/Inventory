@@ -26,6 +26,12 @@ import {
   type PublicOrderLinkPayload,
 } from '../utils/shareUtils';
 import {
+  fetchPublicStoreConfig,
+  submitCloudOrder,
+  type CloudPublicStoreConfig,
+} from '../utils/cloudSync';
+import { fetchCloudPhotoForOrderLink } from '../utils/catalogueCloudSync';
+import {
   buildOrderWhatsAppMessage,
   buildWhatsAppOrderUrl,
   digitsOnly,
@@ -74,9 +80,11 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   const [attachedPhotoFile, setAttachedPhotoFile] = useState<File | null>(null);
   const [attachedPreviewUrl, setAttachedPreviewUrl] = useState<string | null>(null);
   const [localSettings, setLocalSettings] = useState<SellerSettings | null>(null);
+  const [cloudConfig, setCloudConfig] = useState<CloudPublicStoreConfig | null>(null);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submittedMessage, setSubmittedMessage] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [sharingPhoto, setSharingPhoto] = useState(false);
@@ -102,13 +110,24 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
     vid: payload.vid,
   };
 
-  // Load local business settings if available on this device
+  // Load local business settings and live cloud store config (so old links reflect updated UPI/Bank/WhatsApp)
   useEffect(() => {
     void getSellerSettings()
       .then(setLocalSettings)
       .catch(() => {
         // External browser without IndexedDB data
       });
+    let cancelled = false;
+    void fetchPublicStoreConfig()
+      .then((cfg) => {
+        if (!cancelled && cfg) setCloudConfig(cfg);
+      })
+      .catch(() => {
+        // Offline or cloud config not published yet — fall back to link/local settings
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Attempt to load full original product photo from local IndexedDB when same device opens the link
@@ -152,14 +171,42 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
         }
 
         const photos = await db.photos.where('variantId').equals(resolvedVid).sortBy('sortOrder');
-        if (!cancelled) {
-          setLocalPhoto(photos[0] ?? null);
+        if (photos[0]) {
+          if (!cancelled) {
+            setLocalPhoto(photos[0]);
+            setMatchedVariantIds({ variantId: resolvedVid, mainDesignId: resolvedMainId });
+          }
+          return;
+        }
+        // Fallback: fetch live product photo from Firestore for external customer phones
+        const cloudRes = await fetchCloudPhotoForOrderLink(resolvedVid, activeColor.pn || payload.pn);
+        if (!cancelled && cloudRes.photo) {
+          setLocalPhoto(cloudRes.photo);
+          setMatchedVariantIds({
+            variantId: cloudRes.variantId || resolvedVid,
+            mainDesignId: cloudRes.mainDesignId || resolvedMainId,
+          });
+        } else if (!cancelled) {
+          setLocalPhoto(null);
           setMatchedVariantIds({ variantId: resolvedVid, mainDesignId: resolvedMainId });
         }
       } catch {
+        // Still attempt live cloud photo even if IndexedDB is unavailable/empty
+        const cloudRes = await fetchCloudPhotoForOrderLink(
+          activeColor.vid || payload.vid,
+          activeColor.pn || payload.pn,
+        );
         if (!cancelled) {
-          setLocalPhoto(null);
-          setMatchedVariantIds(null);
+          if (cloudRes.photo) {
+            setLocalPhoto(cloudRes.photo);
+            setMatchedVariantIds({
+              variantId: cloudRes.variantId || activeColor.vid || payload.vid || '',
+              mainDesignId: cloudRes.mainDesignId || '',
+            });
+          } else {
+            setLocalPhoto(null);
+            setMatchedVariantIds(null);
+          }
         }
       }
     })();
@@ -181,27 +228,32 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   }, [localPhoto]);
 
   const sizeOptions = payload.s.length > 0 ? payload.s : [...SIZE_PRESETS];
-  const currency = payload.cu || localSettings?.currency || 'INR';
+  const currency = cloudConfig?.currency || payload.cu || localSettings?.currency || 'INR';
   const unitPrice = activeColor.p ?? payload.p ?? 0;
   const safeQty = Math.max(1, Number.isFinite(quantity) ? Math.floor(quantity) : 1);
   const totalAmount = unitPrice > 0 ? unitPrice * safeQty : 0;
-  const sellerWa = (payload.wa || localSettings?.whatsappNumber || '').trim();
-  const businessName = (payload.bn || localSettings?.businessName || 'Garment Store').trim();
+  const sellerWa = (cloudConfig?.whatsappNumber || payload.wa || localSettings?.whatsappNumber || '').trim();
+  const businessName = (cloudConfig?.businessName || payload.bn || localSettings?.businessName || 'Garment Store').trim();
   const effectiveWa = sameAsMobile ? mobileNumber.trim() : whatsappNumber.trim();
   const displayPrintNumber = activeColor.pn || payload.pn;
   const displayDesignNumber = activeColor.dn || payload.dn;
 
-  const codEnabled = payload.cod !== false && (localSettings ? localSettings.codEnabled !== false || payload.cod === true : true);
-  const onlinePaymentEnabled =
-    payload.on !== false &&
-    (localSettings ? localSettings.onlinePaymentEnabled !== false || payload.on === true : true);
+  const codEnabled = cloudConfig
+    ? cloudConfig.codEnabled
+    : payload.cod !== false && (localSettings ? localSettings.codEnabled !== false || payload.cod === true : true);
+  const onlinePaymentEnabled = cloudConfig
+    ? cloudConfig.onlinePaymentEnabled
+    : payload.on !== false && (localSettings ? localSettings.onlinePaymentEnabled !== false || payload.on === true : true);
   const resolvedPaymentMethods = useMemo(() => {
+    if (cloudConfig !== null) {
+      return cloudConfig.paymentMethods.filter((m) => m.enabled);
+    }
     if (payload.pm && payload.pm.length > 0) return payload.pm;
     if (localSettings?.paymentMethods && localSettings.paymentMethods.length > 0) {
       return localSettings.paymentMethods.filter((m) => m.enabled);
     }
     return [];
-  }, [payload.pm, localSettings?.paymentMethods]);
+  }, [cloudConfig, payload.pm, localSettings?.paymentMethods]);
   const activePaymentMethod =
     resolvedPaymentMethods.find((m) => m.id === selectedMethodId) ?? resolvedPaymentMethods[0] ?? null;
   const effectivePaymentMode: OrderPaymentMode =
@@ -374,20 +426,77 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!validate()) {
       showNotice('Please complete all required details correctly.');
       return;
     }
 
-    setSubmittedMessage(orderMessage);
-
-    // Save locally on seller's device if this variant exists locally
+    setSubmitting(true);
     try {
+      const paymentMethodLabel =
+        effectivePaymentMode === 'online'
+          ? activePaymentMethod?.label ||
+            (activePaymentMethod?.type === 'bank' ? activePaymentMethod.bankName : 'UPI')
+          : undefined;
+      const cleanTxnId =
+        effectivePaymentMode === 'online' ? transactionId.trim() || undefined : undefined;
+      const cleanPayerName =
+        effectivePaymentMode === 'online' ? payerName.trim() || undefined : undefined;
+      const cleanPayDate =
+        effectivePaymentMode === 'online' ? paymentDate || undefined : undefined;
       const resolvedVid = activeColor.vid || payload.vid || matchedVariantIds?.variantId || '';
-      if (resolvedVid) {
-        await saveOrderRecord({
-          variantId: resolvedVid,
-          mainDesignId: matchedVariantIds?.mainDesignId || '',
+
+      // Save locally on seller's device if this variant exists locally
+      let savedLocalId: string | undefined;
+      try {
+        if (resolvedVid) {
+          const saved = await saveOrderRecord({
+            variantId: resolvedVid,
+            mainDesignId: matchedVariantIds?.mainDesignId || '',
+            designNumber: displayDesignNumber || displayPrintNumber,
+            shareCode: displayPrintNumber,
+            productName: payload.n,
+            color: activeColor.n,
+            size: selectedSize,
+            quantity: safeQty,
+            unitPrice,
+            totalAmount,
+            customerName: customerName.trim(),
+            mobileNumber: mobileNumber.trim(),
+            whatsappNumber: effectiveWa || mobileNumber.trim(),
+            deliveryAddress: deliveryAddress.trim(),
+            houseFlatNumber: houseFlatNumber.trim(),
+            areaLocality: areaLocality.trim(),
+            city: city.trim(),
+            state: stateName.trim(),
+            pinCode: digitsOnly(pinCode),
+            sellerWhatsappNumber: sellerWa,
+            paymentMode: effectivePaymentMode,
+            paymentMethodType:
+              effectivePaymentMode === 'online' ? activePaymentMethod?.type : undefined,
+            paymentMethodLabel,
+            transactionId: cleanTxnId,
+            payerName: cleanPayerName,
+            paidAmount: effectivePaymentMode === 'online' ? safePaidAmount : undefined,
+            paymentDate: cleanPayDate,
+            paymentStatus:
+              effectivePaymentMode === 'online' ? 'awaiting_verification' : 'cod_pending',
+            messageText: orderMessage,
+          });
+          savedLocalId = saved.id;
+        }
+      } catch {
+        // Public customer browsers without local IndexedDB variant still submit to cloud & WhatsApp
+      }
+
+      // Sync customer order to Admin's live Cloud Order History (bounded wait so offline users aren't blocked)
+      let syncedToCloud = false;
+      try {
+        const cloudTask = submitCloudOrder({
+          id: savedLocalId,
+          variantId: resolvedVid || undefined,
+          mainDesignId: matchedVariantIds?.mainDesignId || undefined,
           designNumber: displayDesignNumber || displayPrintNumber,
           shareCode: displayPrintNumber,
           productName: payload.n,
@@ -396,6 +505,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
           quantity: safeQty,
           unitPrice,
           totalAmount,
+          currency,
           customerName: customerName.trim(),
           mobileNumber: mobileNumber.trim(),
           whatsappNumber: effectiveWa || mobileNumber.trim(),
@@ -407,30 +517,42 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
           pinCode: digitsOnly(pinCode),
           sellerWhatsappNumber: sellerWa,
           paymentMode: effectivePaymentMode,
-          paymentMethodType: effectivePaymentMode === 'online' ? activePaymentMethod?.type : undefined,
-          paymentMethodLabel:
-            effectivePaymentMode === 'online'
-              ? activePaymentMethod?.label ||
-                (activePaymentMethod?.type === 'bank' ? activePaymentMethod.bankName : 'UPI')
-              : undefined,
-          transactionId: effectivePaymentMode === 'online' ? transactionId.trim() || undefined : undefined,
-          payerName: effectivePaymentMode === 'online' ? payerName.trim() || undefined : undefined,
+          paymentMethodType:
+            effectivePaymentMode === 'online' ? activePaymentMethod?.type : undefined,
+          paymentMethodLabel,
+          transactionId: cleanTxnId,
+          payerName: cleanPayerName,
           paidAmount: effectivePaymentMode === 'online' ? safePaidAmount : undefined,
-          paymentDate: effectivePaymentMode === 'online' ? paymentDate || undefined : undefined,
-          paymentStatus:
-            effectivePaymentMode === 'online' ? 'awaiting_verification' : 'cod_pending',
+          paymentDate: cleanPayDate,
           messageText: orderMessage,
-        });
+        })
+          .then(() => {
+            syncedToCloud = true;
+          })
+          .catch(() => {
+            // Offline or unreachable — WhatsApp flow still completes cleanly
+          });
+        await Promise.race([
+          cloudTask,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // Keep WhatsApp ordering functional even if cloud write fails
       }
-    } catch {
-      // Public customer browsers without write access can still order on WhatsApp cleanly
-    }
 
-    const hasPhoto = Boolean(attachedPhotoFile || localPhoto);
-    if (hasPhoto) {
-      await handleSharePhotoToWhatsApp(orderMessage);
-    } else {
-      openExternalLinkSafe(buildWhatsAppOrderUrl(sellerWa, orderMessage));
+      setSubmittedMessage(orderMessage);
+      if (syncedToCloud) {
+        showNotice('Order sent to Seller Order History. Press Send in WhatsApp to confirm.');
+      }
+
+      const hasPhoto = Boolean(attachedPhotoFile || localPhoto);
+      if (hasPhoto) {
+        await handleSharePhotoToWhatsApp(orderMessage);
+      } else {
+        openExternalLinkSafe(buildWhatsAppOrderUrl(sellerWa, orderMessage));
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -988,10 +1110,11 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
             <button
               type="submit"
               form="public-order-form"
-              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] active:scale-[0.99] transition-all whitespace-nowrap"
+              disabled={submitting}
+              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] active:scale-[0.99] disabled:opacity-60 transition-all whitespace-nowrap"
             >
               <MessageCircle className="h-5 w-5 shrink-0" />
-              <span>ORDER NOW ON WHATSAPP</span>
+              <span>{submitting ? 'PLACING ORDER...' : 'ORDER NOW ON WHATSAPP'}</span>
             </button>
           </div>
         </div>

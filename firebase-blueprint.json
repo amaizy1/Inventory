@@ -1,0 +1,217 @@
+{
+  "entities": {
+    "StorePublicConfig": {
+      "title": "Store Public Config",
+      "description": "Public storefront payment, categories, and WhatsApp routing settings managed only by the store owner and read by all customers and order links.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "maxLength": 80 },
+        "whatsappNumber": { "type": "string", "maxLength": 20, "pattern": "^[0-9]{0,20}$" },
+        "currency": { "type": "string", "maxLength": 6, "pattern": "^[A-Z]{3,6}$" },
+        "defaultShareMessage": { "type": "string", "maxLength": 280 },
+        "includeDesignNoInShare": { "type": "boolean" },
+        "codEnabled": { "type": "boolean" },
+        "onlinePaymentEnabled": { "type": "boolean" },
+        "paymentMethods": {
+          "type": "array",
+          "description": "Bounded list (max 20) of UPI and Bank payment accounts."
+        },
+        "customCategories": {
+          "type": "array",
+          "description": "Bounded list (max 40) of store category labels."
+        },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "businessName",
+        "whatsappNumber",
+        "currency",
+        "codEnabled",
+        "onlinePaymentEnabled",
+        "paymentMethods",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "CatalogueDesign": {
+      "title": "Catalogue Main Design",
+      "description": "Public storefront main garment design metadata (title, description, category, price, fabric & size chart details). Readable by anyone; writable strictly by verified store owner.",
+      "type": "object",
+      "properties": {
+        "mainDesignCode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "price": { "type": "number" },
+        "coverVariantId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "object" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "mainDesignCode",
+        "title",
+        "description",
+        "createdAt",
+        "updatedAt",
+        "syncedAt"
+      ]
+    },
+    "CatalogueVariant": {
+      "title": "Catalogue Design Variant",
+      "description": "Public storefront color variant with unique print number (f-XXXXXX), price, color swatch, compressed cover thumbnail data URL, and photo ID index. Readable by anyone; writable strictly by verified store owner.",
+      "type": "object",
+      "properties": {
+        "mainDesignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "designNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shareCode": { "type": "string", "maxLength": 40 },
+        "colorName": { "type": "string", "maxLength": 80 },
+        "colorHex": { "type": "string", "maxLength": 16 },
+        "price": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "coverThumbDataUrl": { "type": "string", "maxLength": 240000 },
+        "photoIds": {
+          "type": "array",
+          "description": "Ordered list (max 20) of full gallery photo IDs in /catalogue_photos."
+        },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "mainDesignId",
+        "designNumber",
+        "colorName",
+        "colorHex",
+        "notes",
+        "photoIds",
+        "createdAt",
+        "updatedAt",
+        "syncedAt"
+      ]
+    },
+    "CataloguePhoto": {
+      "title": "Catalogue Full Photo",
+      "description": "Public storefront gallery image stored as compressed data URL (under Firestore 1 MiB document cap), lazily loaded on product detail and public order pages. Writable strictly by verified store owner.",
+      "type": "object",
+      "properties": {
+        "variantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mainDesignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 750000 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/webp", "image/png"] },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "sizeBytes": { "type": "number" },
+        "sortOrder": { "type": "number" },
+        "watermarkedCode": { "type": "string", "maxLength": 40 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "variantId",
+        "mainDesignId",
+        "dataUrl",
+        "mimeType",
+        "width",
+        "height",
+        "sizeBytes",
+        "sortOrder",
+        "fileName",
+        "createdAt",
+        "syncedAt"
+      ]
+    },
+    "Order": {
+      "title": "Customer Order",
+      "description": "Customer order submitted from either the in-app Buy Now form or a public product order link. Contains PII and is readable/updatable/deletable strictly by the verified store owner.",
+      "type": "object",
+      "properties": {
+        "variantId": { "type": "string", "maxLength": 128 },
+        "mainDesignId": { "type": "string", "maxLength": 128 },
+        "designNumber": { "type": "string", "maxLength": 80 },
+        "shareCode": { "type": "string", "maxLength": 40 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "color": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 6, "pattern": "^[A-Z]{3,6}$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mobileNumber": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "whatsappNumber": { "type": "string", "maxLength": 20 },
+        "deliveryAddress": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "houseFlatNumber": { "type": "string", "maxLength": 120 },
+        "areaLocality": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "pinCode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[0-9]{6}$" },
+        "sellerWhatsappNumber": { "type": "string", "maxLength": 20 },
+        "paymentMode": { "type": "string", "enum": ["cod", "online"] },
+        "paymentMethodType": { "type": "string", "enum": ["upi", "bank"] },
+        "paymentMethodLabel": { "type": "string", "maxLength": 80 },
+        "transactionId": { "type": "string", "maxLength": 100 },
+        "payerName": { "type": "string", "maxLength": 120 },
+        "paidAmount": { "type": "number" },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["cod_pending", "awaiting_verification", "verified"]
+        },
+        "messageText": { "type": "string", "maxLength": 2500 },
+        "status": {
+          "type": "string",
+          "enum": ["pending_confirmation", "confirmed", "cancelled"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "designNumber",
+        "productName",
+        "color",
+        "size",
+        "quantity",
+        "unitPrice",
+        "totalAmount",
+        "customerName",
+        "mobileNumber",
+        "deliveryAddress",
+        "city",
+        "state",
+        "pinCode",
+        "paymentMode",
+        "paymentStatus",
+        "messageText",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/store/public_config": {
+      "schema": { "$ref": "StorePublicConfig" },
+      "description": "Single public config document holding store WhatsApp, currency, categories, COD/online flags, and active UPI/Bank payment accounts."
+    },
+    "/catalogue_designs/{designId}": {
+      "schema": { "$ref": "CatalogueDesign" },
+      "description": "Publicly readable garment main designs; owner-only writes."
+    },
+    "/catalogue_variants/{variantId}": {
+      "schema": { "$ref": "CatalogueVariant" },
+      "description": "Publicly readable garment color variants and cover thumbnails; owner-only writes."
+    },
+    "/catalogue_photos/{photoId}": {
+      "schema": { "$ref": "CataloguePhoto" },
+      "description": "Publicly readable full gallery product photos; owner-only writes."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "Order" },
+      "description": "Incoming customer orders (PII protected). Public create-only with strict schema/size/status validation; read, list, update, and delete allowed only for verified store owner."
+    }
+  }
+}

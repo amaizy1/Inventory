@@ -23,6 +23,11 @@ import {
   setMainDesignCoverVariant,
   updateVariant,
 } from '../db/catalogueDb';
+import {
+  deleteCloudPhoto,
+  deleteCloudVariant,
+  syncSingleVariantToCloud,
+} from '../utils/catalogueCloudSync';
 import type { LanguageMode, VariantWithDetails } from '../types/catalogue';
 import { COLOR_PRESETS, guessColorHex } from '../utils/colors';
 import { t } from '../utils/i18n';
@@ -141,6 +146,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
     setUploading(true);
     try {
       const added = await addPhotosToVariant(variant.id, files);
+      void syncSingleVariantToCloud(variant.id).catch(() => {});
       onNotify(`Added ${added} ${added === 1 ? 'photo' : 'photos'} to ${variant.designNumber}.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to add photos.');
@@ -159,6 +165,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
         price: parsePriceInput(editPrice),
         notes: editNotes,
       });
+      void syncSingleVariantToCloud(variant.id).catch(() => {});
       setEditing(false);
       onNotify(`Updated Design No. ${editNo.trim()}.`);
     } catch (err) {
@@ -168,7 +175,9 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
 
   const handleConfirmDeleteVariant = async () => {
     const number = variant.designNumber;
-    await deleteVariant(variant.id);
+    const vid = variant.id;
+    await deleteVariant(vid);
+    void deleteCloudVariant(vid).catch(() => {});
     setConfirmDeleteVariant(false);
     onNotify(`Deleted Design No. ${number}.`);
     onClose();
@@ -176,13 +185,17 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
 
   const handleConfirmDeletePhoto = async () => {
     if (!confirmDeletePhotoId) return;
-    await deletePhoto(confirmDeletePhotoId);
+    const pid = confirmDeletePhotoId;
+    await deletePhoto(pid);
+    void deleteCloudPhoto(pid).catch(() => {});
+    void syncSingleVariantToCloud(variant.id).catch(() => {});
     setConfirmDeletePhotoId(null);
     onNotify('Photo deleted.');
   };
 
   const handleSetCover = async (photoId: string) => {
     await setCoverPhoto(variant.id, photoId);
+    void syncSingleVariantToCloud(variant.id).catch(() => {});
     setActivePhotoIndex(0);
     onNotify('Cover photo updated.');
   };

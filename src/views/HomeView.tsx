@@ -19,6 +19,7 @@ interface HomeViewProps {
   totalPhotoBytes: number;
   availableColors: { name: string; hex: string; count: number }[];
   lang: LanguageMode;
+  storeName?: string;
   isLoggedIn?: boolean;
   onAddNew: () => void;
   onAddColorExisting: () => void;
@@ -37,6 +38,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   totalPhotoBytes,
   availableColors,
   lang,
+  storeName,
   isLoggedIn = false,
   onAddNew,
   onAddColorExisting,
@@ -49,6 +51,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const recentVariants = allVariants.slice(0, 8);
   const recentGroups = mainGroups.slice(0, 4);
+  const headline = storeName?.trim() || t('appName', lang, true);
 
   return (
     <div className="space-y-7 pb-8">
@@ -57,12 +60,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#14161A] text-balance">
-              {t('appName', lang, true)}
+              {headline}
             </h1>
             <p className="mt-1 text-sm text-[#555963]">
-              {lang === 'hi'
-                ? 'डिज़ाइन, नंबर, रंग और फ़ोटो — पूरी तरह ऑफ़लाइन आपके फ़ोन में।'
-                : 'Designs, numbers, colors & photos — stored offline on this device.'}
+              {isLoggedIn
+                ? lang === 'hi'
+                  ? 'डिज़ाइन, नंबर, रंग और फ़ोटो — लोकल + ऑनलाइन स्टोर।'
+                  : 'Manage designs, prices, photos & live online store.'
+                : lang === 'hi'
+                  ? 'नए डिज़ाइन देखें, रंग व साइज चुनें और COD या ऑनलाइन पेमेंट से ऑर्डर करें।'
+                  : 'Browse live designs, pick color & size, and order via COD or Online Pay.'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -96,7 +103,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
         ) : null}
 
         {/* Compact Summary Row (Tabular Numerals, No Pills) */}
-        <div className="mt-5 pt-4 border-t border-[#EFEFF4] grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div
+          className={`mt-5 pt-4 border-t border-[#EFEFF4] grid gap-4 ${
+            isLoggedIn ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'
+          }`}
+        >
           <div>
             <div className="text-xl font-bold text-[#14161A] tabular-nums">{mainGroups.length}</div>
             <div className="text-xs text-[#7F8594]">{t('totalMainDesigns', lang, true)}</div>
@@ -105,16 +116,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="text-xl font-bold text-[#14161A] tabular-nums">{allVariants.length}</div>
             <div className="text-xs text-[#7F8594]">{t('totalDesignNumbers', lang, true)}</div>
           </div>
-          <div>
-            <div className="text-xl font-bold text-[#14161A] tabular-nums">{totalPhotoCount}</div>
-            <div className="text-xs text-[#7F8594]">{t('totalPhotos', lang, true)}</div>
-          </div>
-          <div>
-            <div className="text-xl font-bold text-[#14161A] tabular-nums">
-              {formatBytes(totalPhotoBytes)}
-            </div>
-            <div className="text-xs text-[#7F8594]">{t('storageUsed', lang, true)}</div>
-          </div>
+          {isLoggedIn ? (
+            <>
+              <div>
+                <div className="text-xl font-bold text-[#14161A] tabular-nums">{totalPhotoCount}</div>
+                <div className="text-xs text-[#7F8594]">{t('totalPhotos', lang, true)}</div>
+              </div>
+              <div>
+                <div className="text-xl font-bold text-[#14161A] tabular-nums">
+                  {formatBytes(totalPhotoBytes)}
+                </div>
+                <div className="text-xs text-[#7F8594]">{t('storageUsed', lang, true)}</div>
+              </div>
+            </>
+          ) : null}
         </div>
       </section>
 

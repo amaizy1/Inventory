@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  Cloud,
   Copy,
   CreditCard,
   MessageCircle,
@@ -10,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { deleteOrderRecord, updateOrderRecord, updateOrderStatus } from '../db/catalogueDb';
+import { deleteCloudOrder, updateCloudOrderStatus } from '../utils/cloudSync';
 import type { OrderRecord, OrderStatus, VariantWithDetails } from '../types/catalogue';
 import { formatPrice, formatShortDate } from '../utils/imageUtils';
 import { buildWhatsAppOrderUrl } from '../utils/whatsapp';
@@ -18,6 +20,8 @@ import { ConfirmDialog } from './ConfirmDialog';
 
 interface OrderHistorySectionProps {
   orders: OrderRecord[];
+  cloudOrderIds?: Set<string>;
+  cloudConnected?: boolean;
   variantById: Map<string, VariantWithDetails>;
   sellerWhatsapp: string;
   onNotify: (message: string) => void;
@@ -46,6 +50,8 @@ const STATUS_META: Record<
 
 export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
   orders,
+  cloudOrderIds,
+  cloudConnected = false,
   variantById,
   sellerWhatsapp,
   onNotify,
@@ -66,31 +72,56 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
   };
 
   const handleStatusChange = async (orderId: string, nextStatus: OrderStatus) => {
-    await updateOrderStatus(orderId, nextStatus);
-    onNotify(
-      nextStatus === 'confirmed'
-        ? 'Order marked as Confirmed.'
-        : nextStatus === 'cancelled'
-          ? 'Order marked as Cancelled.'
-          : 'Order marked as Pending Confirmation.',
-    );
+    const isCloud = cloudOrderIds?.has(orderId);
+    try {
+      if (isCloud) {
+        await updateCloudOrderStatus(orderId, { status: nextStatus });
+      }
+      await updateOrderStatus(orderId, nextStatus).catch(() => {});
+      onNotify(
+        nextStatus === 'confirmed'
+          ? 'Order marked as Confirmed.'
+          : nextStatus === 'cancelled'
+            ? 'Order marked as Cancelled.'
+            : 'Order marked as Pending Confirmation.',
+      );
+    } catch {
+      onNotify('Unable to update order status.');
+    }
   };
 
   const handleTogglePaymentVerified = async (order: OrderRecord) => {
     const nextPaymentStatus = order.paymentStatus === 'verified' ? 'awaiting_verification' : 'verified';
-    await updateOrderRecord(order.id, { paymentStatus: nextPaymentStatus });
-    onNotify(
-      nextPaymentStatus === 'verified'
-        ? 'Payment marked as Verified.'
-        : 'Payment marked as Awaiting Verification.',
-    );
+    const isCloud = cloudOrderIds?.has(order.id);
+    try {
+      if (isCloud) {
+        await updateCloudOrderStatus(order.id, { paymentStatus: nextPaymentStatus });
+      }
+      await updateOrderRecord(order.id, { paymentStatus: nextPaymentStatus }).catch(() => {});
+      onNotify(
+        nextPaymentStatus === 'verified'
+          ? 'Payment marked as Verified.'
+          : 'Payment marked as Awaiting Verification.',
+      );
+    } catch {
+      onNotify('Unable to update payment status.');
+    }
   };
 
   const handleConfirmDelete = async () => {
     if (!confirmDeleteId) return;
-    await deleteOrderRecord(confirmDeleteId);
+    const targetId = confirmDeleteId;
     setConfirmDeleteId(null);
-    onNotify('Order removed from history.');
+    const isCloud = cloudOrderIds?.has(targetId);
+    try {
+      if (isCloud) {
+        await deleteCloudOrder(targetId);
+      }
+      await deleteOrderRecord(targetId).catch(() => {});
+      onNotify('Order removed from history.');
+    } catch {
+      onNotify('Unable to delete order.');
+    }
   };
 
   return (
@@ -102,7 +133,9 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
             <span>Order History ({orders.length})</span>
           </h2>
           <p className="mt-0.5 text-xs text-[#7F8594]">
-            Saved locally on this device. Orders stay Pending until the seller confirms.
+            {cloudConnected
+              ? 'Live cloud orders from customers + local device orders.'
+              : 'Connect Cloud Sync above to see orders from customers’ phones automatically.'}
           </p>
         </div>
       </div>
@@ -191,8 +224,16 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                       {order.color} · {order.size} · Qty {order.quantity}
                       {order.totalAmount > 0 ? ` · ${formatPrice(order.totalAmount)}` : ''}
                     </p>
-                    <p className="text-[11px] text-[#7F8594] tabular-nums">
-                      {formatShortDate(order.createdAt)}
+                    <p className="text-[11px] text-[#7F8594] tabular-nums flex items-center gap-1.5">
+                      <span>{formatShortDate(order.createdAt)}</span>
+                      {cloudOrderIds?.has(order.id) ? (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#047857]">
+                          <Cloud className="h-3 w-3" />
+                          Cloud
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-[#9CA3AF]">Local</span>
+                      )}
                     </p>
                   </div>
                 </div>

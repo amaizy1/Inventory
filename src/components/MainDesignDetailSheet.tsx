@@ -15,6 +15,10 @@ import {
   setMainDesignCoverVariant,
   updateMainDesign,
 } from '../db/catalogueDb';
+import {
+  deleteCloudMainDesign,
+  syncSingleMainDesignToCloud,
+} from '../utils/catalogueCloudSync';
 import type { GarmentDetails, LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import type { CategoryDefinition } from '../utils/categories';
@@ -97,6 +101,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
         price: parsePriceInput(priceInput),
         details: cleanGarmentDetails(details),
       });
+      void syncSingleMainDesignToCloud(group.id).catch(() => {});
       setEditing(false);
       onNotify(`Updated ${code.trim()}.`);
     } catch (err) {
@@ -106,7 +111,9 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
 
   const handleConfirmDelete = async () => {
     const label = group.mainDesignCode;
-    await deleteMainDesign(group.id);
+    const mid = group.id;
+    await deleteMainDesign(mid);
+    void deleteCloudMainDesign(mid).catch(() => {});
     setConfirmDelete(false);
     onNotify(`Deleted ${label} and all its colors.`);
     onClose();

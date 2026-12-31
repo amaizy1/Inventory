@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   Archive,
   Check,
@@ -21,6 +22,12 @@ import {
   saveSellerSettings,
   setLanguagePreference,
 } from '../db/catalogueDb';
+import { firebaseAuth } from '../firebase';
+import {
+  isOwnerCloudUser,
+  pushPublicStoreConfig,
+  subscribeCloudOrders,
+} from '../utils/cloudSync';
 import type {
   LanguageMode,
   OrderRecord,
@@ -39,6 +46,7 @@ import { t } from '../utils/i18n';
 import { CURRENCY_OPTIONS, formatBytes, formatShortDate } from '../utils/imageUtils';
 import { digitsOnly, isValidMobileNumber } from '../utils/whatsapp';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { CloudSyncCard } from '../components/CloudSyncCard';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { OrderHistorySection } from '../components/OrderHistorySection';
 import { PaymentMethodsSettingsSection } from '../components/PaymentMethodsSettingsSection';
@@ -99,7 +107,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [waError, setWaError] = useState<string | null>(null);
   const [savingWa, setSavingWa] = useState(false);
 
+  // Firebase Cloud Sync state (strictly gated on verified owner Google account)
+  const [cloudConnected, setCloudConnected] = useState(false);
+  const [cloudEmail, setCloudEmail] = useState<string | null>(null);
+  const [cloudOrders, setCloudOrders] = useState<OrderRecord[]>([]);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(firebaseAuth, (user) => {
+      if (isOwnerCloudUser(user)) {
+        setCloudConnected(true);
+        setCloudEmail(user?.email ?? null);
+      } else {
+        setCloudConnected(false);
+        setCloudEmail(null);
+        setCloudOrders([]);
+      }
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!cloudConnected) {
+      setCloudOrders([]);
+      return;
+    }
+    const unsub = subscribeCloudOrders(
+      (list) => setCloudOrders(list),
+      (err) => {
+        console.error('Cloud orders listener error:', err);
+      },
+    );
+    return unsub;
+  }, [cloudConnected]);
+
+  const cloudOrderIdSet = useMemo(
+    () => new Set(cloudOrders.map((o) => o.id)),
+    [cloudOrders],
+  );
+
+  const mergedOrders = useMemo(() => {
+    const byId = new Map<string, OrderRecord>();
+    for (const o of orders) {
+      byId.set(o.id, o);
+    }
+    for (const o of cloudOrders) {
+      byId.set(o.id, o);
+    }
+    return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [orders, cloudOrders]);
+
+  const handleSellerSettingsSynced = (next: SellerSettings) => {
+    onSellerSettingsChange(next);
+    if (cloudConnected) {
+      void pushPublicStoreConfig(next).catch(() => {
+        onNotify('Saved locally. Cloud sync failed — tap Sync Payment Details Live.');
+      });
+    }
+  };
 
   useEffect(() => {
     setWaInput(sellerSettings.whatsappNumber || sellerWhatsapp);
@@ -245,7 +311,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await saveSellerSettings(next);
       onSellerSettingsChange(next);
       onSellerWhatsappChange(cleaned);
-      onNotify('Seller & sharing settings saved.');
+      if (cloudConnected) {
+        try {
+          await pushPublicStoreConfig(next);
+          onNotify('Seller & sharing settings saved and synced live.');
+        } catch {
+          onNotify('Saved locally. Cloud sync failed — tap Sync Payment Details Live.');
+        }
+      } else {
+        onNotify('Seller & sharing settings saved.');
+      }
     } catch (err) {
       setWaError(err instanceof Error ? err.message : 'Unable to save settings.');
     } finally {
@@ -414,16 +489,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </form>
       </section>
 
+      {/* Cloud Orders & Live Payment Sync */}
+      <CloudSyncCard
+        cloudConnected={cloudConnected}
+        cloudEmail={cloudEmail}
+        sellerSettings={sellerSettings}
+        onNotify={onNotify}
+      />
+
       {/* Payment Settings (COD, Multiple UPI & Bank Accounts) */}
       <PaymentMethodsSettingsSection
         sellerSettings={sellerSettings}
-        onSellerSettingsChange={onSellerSettingsChange}
+        onSellerSettingsChange={handleSellerSettingsSynced}
         onNotify={onNotify}
       />
 
       {/* Order History */}
       <OrderHistorySection
-        orders={orders}
+        orders={mergedOrders}
+        cloudOrderIds={cloudOrderIdSet}
+        cloudConnected={cloudConnected}
         variantById={variantById}
         sellerWhatsapp={sellerWhatsapp}
         onNotify={onNotify}

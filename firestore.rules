@@ -1,0 +1,309 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Strictly verified store owner check (email_verified required against spoofing)
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'amaizy1@gmail.com';
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidPaymentMethodItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'type', 'label', 'enabled'])
+        && item.keys().hasOnly([
+          'id', 'type', 'label', 'enabled',
+          'upiId', 'accountHolder', 'bankName', 'accountNumber', 'ifscCode', 'branch', 'note'
+        ])
+        && isValidId(item.id)
+        && item.type in ['upi', 'bank']
+        && item.label is string && item.label.size() <= 50
+        && item.enabled is bool
+        && isOptionalString(item, 'upiId', 80)
+        && isOptionalString(item, 'accountHolder', 80)
+        && isOptionalString(item, 'bankName', 80)
+        && isOptionalString(item, 'accountNumber', 32)
+        && isOptionalString(item, 'ifscCode', 16)
+        && isOptionalString(item, 'branch', 80)
+        && isOptionalString(item, 'note', 140);
+    }
+
+    function isValidStorePublicConfig(data) {
+      return data.keys().hasAll([
+          'businessName', 'whatsappNumber', 'currency',
+          'codEnabled', 'onlinePaymentEnabled', 'paymentMethods',
+          'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'businessName', 'whatsappNumber', 'currency', 'defaultShareMessage',
+          'includeDesignNoInShare', 'codEnabled', 'onlinePaymentEnabled',
+          'paymentMethods', 'customCategories', 'updatedAt', 'updatedBy'
+        ])
+        && data.businessName is string && data.businessName.size() <= 80
+        && data.whatsappNumber is string && data.whatsappNumber.size() <= 20 && data.whatsappNumber.matches('^[0-9]{0,20}$')
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 6 && data.currency.matches('^[A-Z]{3,6}$')
+        && isOptionalString(data, 'defaultShareMessage', 280)
+        && (!('includeDesignNoInShare' in data) || data.includeDesignNoInShare is bool)
+        && data.codEnabled is bool
+        && data.onlinePaymentEnabled is bool
+        && data.paymentMethods is list
+        && data.paymentMethods.size() <= 20
+        && (data.paymentMethods.size() == 0 || isValidPaymentMethodItem(data.paymentMethods[0]))
+        && (!('customCategories' in data) || (data.customCategories is list && data.customCategories.size() <= 40))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() <= 128;
+    }
+
+    function isValidCatalogueDesign(data) {
+      return data.keys().hasAll([
+          'mainDesignCode', 'title', 'description', 'createdAt', 'updatedAt', 'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'mainDesignCode', 'title', 'description', 'category', 'price',
+          'coverVariantId', 'details', 'createdAt', 'updatedAt', 'syncedAt'
+        ])
+        && data.mainDesignCode is string && data.mainDesignCode.size() >= 1 && data.mainDesignCode.size() <= 80
+        && data.title is string && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 2000
+        && isOptionalString(data, 'category', 80)
+        && isOptionalNumber(data, 'price', 0, 10000000)
+        && isOptionalString(data, 'coverVariantId', 128)
+        && (!('details' in data) || data.details is map)
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40
+        && data.syncedAt is timestamp;
+    }
+
+    function isValidCatalogueVariant(data) {
+      return data.keys().hasAll([
+          'mainDesignId', 'designNumber', 'colorName', 'colorHex',
+          'notes', 'photoIds', 'createdAt', 'updatedAt', 'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'mainDesignId', 'designNumber', 'shareCode', 'colorName', 'colorHex',
+          'price', 'notes', 'coverThumbDataUrl', 'photoIds',
+          'createdAt', 'updatedAt', 'syncedAt'
+        ])
+        && data.mainDesignId is string && data.mainDesignId.size() >= 1 && data.mainDesignId.size() <= 128
+        && data.designNumber is string && data.designNumber.size() >= 1 && data.designNumber.size() <= 80
+        && isOptionalString(data, 'shareCode', 40)
+        && data.colorName is string && data.colorName.size() <= 80
+        && data.colorHex is string && data.colorHex.size() <= 16
+        && isOptionalNumber(data, 'price', 0, 10000000)
+        && data.notes is string && data.notes.size() <= 1000
+        && (!('coverThumbDataUrl' in data) || (
+          data.coverThumbDataUrl is string
+          && data.coverThumbDataUrl.size() <= 240000
+          && data.coverThumbDataUrl.matches('^data:image/(jpeg|webp|png);base64,.*$')
+        ))
+        && data.photoIds is list && data.photoIds.size() <= 20
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40
+        && data.syncedAt is timestamp;
+    }
+
+    function isValidCataloguePhoto(data) {
+      return data.keys().hasAll([
+          'variantId', 'mainDesignId', 'dataUrl', 'mimeType',
+          'width', 'height', 'sizeBytes', 'sortOrder', 'fileName',
+          'createdAt', 'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'variantId', 'mainDesignId', 'dataUrl', 'mimeType',
+          'width', 'height', 'sizeBytes', 'sortOrder', 'watermarkedCode',
+          'fileName', 'createdAt', 'syncedAt'
+        ])
+        && data.variantId is string && data.variantId.size() >= 1 && data.variantId.size() <= 128
+        && data.mainDesignId is string && data.mainDesignId.size() >= 1 && data.mainDesignId.size() <= 128
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 20
+        && data.dataUrl.size() <= 750000
+        && data.dataUrl.matches('^data:image/(jpeg|webp|png);base64,.*$')
+        && data.mimeType in ['image/jpeg', 'image/webp', 'image/png']
+        && data.width is number && data.width >= 0 && data.width <= 10000
+        && data.height is number && data.height >= 0 && data.height <= 10000
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 1000000
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100
+        && isOptionalString(data, 'watermarkedCode', 40)
+        && data.fileName is string && data.fileName.size() <= 160
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.syncedAt is timestamp;
+    }
+
+    function isValidOrderBase(data) {
+      return data.keys().hasAll([
+          'designNumber', 'productName', 'color', 'size',
+          'quantity', 'unitPrice', 'totalAmount',
+          'customerName', 'mobileNumber', 'deliveryAddress',
+          'city', 'state', 'pinCode',
+          'paymentMode', 'paymentStatus', 'messageText', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'variantId', 'mainDesignId', 'designNumber', 'shareCode',
+          'productName', 'color', 'size', 'quantity', 'unitPrice', 'totalAmount', 'currency',
+          'customerName', 'mobileNumber', 'whatsappNumber',
+          'deliveryAddress', 'houseFlatNumber', 'areaLocality',
+          'city', 'state', 'pinCode', 'sellerWhatsappNumber',
+          'paymentMode', 'paymentMethodType', 'paymentMethodLabel',
+          'transactionId', 'payerName', 'paidAmount', 'paymentDate', 'paymentStatus',
+          'messageText', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'variantId', 128)
+        && isOptionalString(data, 'mainDesignId', 128)
+        && data.designNumber is string && data.designNumber.size() >= 1 && data.designNumber.size() <= 80
+        && isOptionalString(data, 'shareCode', 40)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
+        && data.color is string && data.color.size() <= 80
+        && data.size is string && data.size.size() <= 40
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 999
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 10000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000
+        && (!('currency' in data) || (data.currency is string && data.currency.matches('^[A-Z]{3,6}$')))
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.mobileNumber is string && data.mobileNumber.size() >= 10 && data.mobileNumber.size() <= 20
+        && isOptionalString(data, 'whatsappNumber', 20)
+        && data.deliveryAddress is string && data.deliveryAddress.size() >= 1 && data.deliveryAddress.size() <= 400
+        && isOptionalString(data, 'houseFlatNumber', 120)
+        && isOptionalString(data, 'areaLocality', 160)
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 100
+        && data.state is string && data.state.size() >= 1 && data.state.size() <= 100
+        && data.pinCode is string && data.pinCode.size() == 6 && data.pinCode.matches('^[0-9]{6}$')
+        && isOptionalString(data, 'sellerWhatsappNumber', 20)
+        && data.paymentMode in ['cod', 'online']
+        && (!('paymentMethodType' in data) || data.paymentMethodType in ['upi', 'bank'])
+        && isOptionalString(data, 'paymentMethodLabel', 80)
+        && isOptionalString(data, 'transactionId', 100)
+        && isOptionalString(data, 'payerName', 120)
+        && isOptionalNumber(data, 'paidAmount', 0, 100000000)
+        && isOptionalString(data, 'paymentDate', 20)
+        && data.paymentStatus in ['cod_pending', 'awaiting_verification', 'verified']
+        && data.messageText is string && data.messageText.size() >= 1 && data.messageText.size() <= 2500
+        && data.status in ['pending_confirmation', 'confirmed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNewCustomerOrder(data) {
+      return isValidOrderBase(data)
+        && data.status == 'pending_confirmation'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && (
+          (data.paymentMode == 'cod' && data.paymentStatus == 'cod_pending')
+          || (
+            data.paymentMode == 'online'
+            && data.paymentStatus == 'awaiting_verification'
+            && ('transactionId' in data)
+            && data.transactionId is string
+            && data.transactionId.size() >= 6
+            && data.transactionId.size() <= 100
+          )
+        );
+    }
+
+    // ---- Store Public Config (/store/public_config) ----
+    // Public get-only so customers opening any page/order link receive live UPI/Bank details & categories.
+    // Only the verified store owner may write or update it.
+    match /store/public_config {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidStorePublicConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+      allow update: if isAdmin()
+        && isValidStorePublicConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'businessName', 'whatsappNumber', 'currency', 'defaultShareMessage',
+          'includeDesignNoInShare', 'codEnabled', 'onlinePaymentEnabled',
+          'paymentMethods', 'customCategories', 'updatedAt', 'updatedBy'
+        ]);
+      allow delete: if isAdmin();
+    }
+
+    // ---- Public Storefront Catalogue (/catalogue_designs, /catalogue_variants, /catalogue_photos) ----
+    // Customers can browse products and photos online without logging in.
+    // Only the verified store owner may create, edit, or delete catalogue records.
+    match /catalogue_designs/{designId} {
+      allow get: if isValidId(designId);
+      allow list: if true;
+      allow create, update: if isValidId(designId)
+        && isAdmin()
+        && isValidCatalogueDesign(incoming())
+        && incoming().syncedAt == request.time;
+      allow delete: if isValidId(designId) && isAdmin();
+    }
+
+    match /catalogue_variants/{variantId} {
+      allow get: if isValidId(variantId);
+      allow list: if true;
+      allow create, update: if isValidId(variantId)
+        && isAdmin()
+        && isValidCatalogueVariant(incoming())
+        && incoming().syncedAt == request.time;
+      allow delete: if isValidId(variantId) && isAdmin();
+    }
+
+    match /catalogue_photos/{photoId} {
+      allow get: if isValidId(photoId);
+      allow list: if true;
+      allow create, update: if isValidId(photoId)
+        && isAdmin()
+        && isValidCataloguePhoto(incoming())
+        && incoming().syncedAt == request.time;
+      allow delete: if isValidId(photoId) && isAdmin();
+    }
+
+    // ---- Customer Orders (/orders/{orderId}) ----
+    // PII isolated: public create-only with strict schema/status/timestamp checks.
+    // Read, list, update, and delete strictly restricted to verified store owner.
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId) && isValidNewCustomerOrder(incoming());
+      allow update: if isValidId(orderId)
+        && isValidOrderBase(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'paymentStatus', 'updatedAt'
+        ]);
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+  }
+}

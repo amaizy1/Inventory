@@ -34,6 +34,7 @@ import {
   formatDisplayPrintNumber,
   shareFullPhotoNative,
 } from '../utils/shareUtils';
+import { submitCloudOrder } from '../utils/cloudSync';
 import {
   buildOrderWhatsAppMessage,
   buildWhatsAppOrderUrl,
@@ -411,6 +412,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
         messageText: finalMessage,
       };
 
+      const isNewOrder = !savedOrder;
       let record: OrderRecord;
       if (savedOrder) {
         await updateOrderRecord(savedOrder.id, {
@@ -430,13 +432,68 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
       setSavedOrder(record);
       onOrderSaved?.(record);
 
+      // Sync new order to Admin's live Cloud Order History (same ID so mergedOrders deduplicates cleanly)
+      let syncedToCloud = false;
+      if (isNewOrder) {
+        try {
+          const cloudTask = submitCloudOrder({
+            id: record.id,
+            variantId: record.variantId,
+            mainDesignId: record.mainDesignId,
+            designNumber: record.designNumber,
+            shareCode: record.shareCode,
+            productName: record.productName,
+            color: record.color,
+            size: record.size,
+            quantity: record.quantity,
+            unitPrice: record.unitPrice,
+            totalAmount: record.totalAmount,
+            currency,
+            customerName: record.customerName,
+            mobileNumber: record.mobileNumber,
+            whatsappNumber: record.whatsappNumber,
+            deliveryAddress: record.deliveryAddress,
+            houseFlatNumber: record.houseFlatNumber,
+            areaLocality: record.areaLocality,
+            city: record.city,
+            state: record.state,
+            pinCode: record.pinCode,
+            sellerWhatsappNumber: record.sellerWhatsappNumber,
+            paymentMode: record.paymentMode ?? 'cod',
+            paymentMethodType: record.paymentMethodType,
+            paymentMethodLabel: record.paymentMethodLabel,
+            transactionId: record.transactionId,
+            payerName: record.payerName,
+            paidAmount: record.paidAmount,
+            paymentDate: record.paymentDate,
+            messageText: record.messageText,
+          })
+            .then(() => {
+              syncedToCloud = true;
+            })
+            .catch(() => {
+              // Offline or cloud unavailable — order stays saved locally
+            });
+          await Promise.race([
+            cloudTask,
+            new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+          ]);
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+
       // Prefer sharing full original product photo + order message via native share sheet when available
       if (activeVariant.coverPhoto) {
         await handleSharePhotoWithOrder(record.messageText, ensuredPrintNo);
       } else {
         openExternalLinkSafe(buildWhatsAppOrderUrl(activeSellerNumber, record.messageText));
       }
-      onNotify('Order saved locally (Awaiting Seller Confirmation).');
+      onNotify(
+        syncedToCloud
+          ? 'Order saved & synced to Cloud (Awaiting Seller Confirmation).'
+          : 'Order saved locally (Awaiting Seller Confirmation).',
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to save order.');
     } finally {

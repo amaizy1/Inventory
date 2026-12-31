@@ -36,6 +36,16 @@ import { t } from './utils/i18n';
 import { getPhotoBlob } from './utils/imageUtils';
 import { readOrderLinkFromHash, type PublicOrderLinkPayload } from './utils/shareUtils';
 import { logoutFromServer } from './utils/adminAuth';
+import {
+  fetchPublicStoreConfig,
+  pushPublicStoreConfig,
+  type CloudPublicStoreConfig,
+} from './utils/cloudSync';
+import {
+  fetchCloudStorefront,
+  fetchCloudVariantPhotos,
+  type CloudStorefrontData,
+} from './utils/catalogueCloudSync';
 import { AddDesignSheet } from './components/AddDesignSheet';
 import { AdminAuthModal } from './components/AdminAuthModal';
 import { BuyNowOrderSheet } from './components/BuyNowOrderSheet';
@@ -99,6 +109,11 @@ export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [adminUsername, setAdminUsername] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  // Live online E-commerce storefront state (public read, zero login required)
+  const [cloudConfig, setCloudConfig] = useState<CloudPublicStoreConfig | null>(null);
+  const [cloudStorefront, setCloudStorefront] = useState<CloudStorefrontData | null>(null);
+  const [cloudFullPhotos, setCloudFullPhotos] = useState<Record<string, DesignPhoto[]>>({});
 
   // Track navigation depth so on-screen back/close buttons never exit the app
   const depthRef = useRef(0);
@@ -380,6 +395,48 @@ export default function App() {
     };
   }, []);
 
+  // Load live online E-commerce storefront (products, thumbnails, categories & payment settings)
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.allSettled([fetchPublicStoreConfig(), fetchCloudStorefront()]).then(
+      ([cfgRes, storeRes]) => {
+        if (cancelled) return;
+        if (cfgRes.status === 'fulfilled' && cfgRes.value) {
+          setCloudConfig(cfgRes.value);
+        }
+        if (storeRes.status === 'fulfilled' && storeRes.value) {
+          setCloudStorefront(storeRes.value);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshTick]);
+
+  // Lazily fetch full-resolution gallery photos for whichever cloud variant is opened
+  useEffect(() => {
+    const targetVid = selectedVariantId || shareVariantId || orderVariantId;
+    if (!targetVid) return;
+    if (isLoggedIn) return;
+    if (cloudFullPhotos[targetVid]) return;
+    if (!cloudStorefront?.hasCloudData) return;
+
+    let cancelled = false;
+    void fetchCloudVariantPhotos(targetVid)
+      .then((list) => {
+        if (!cancelled && list.length > 0) {
+          setCloudFullPhotos((prev) => ({ ...prev, [targetVid]: list }));
+        }
+      })
+      .catch(() => {
+        // Keep cover thumbnail cleanly on offline/error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedVariantId, shareVariantId, orderVariantId, isLoggedIn, cloudFullPhotos, cloudStorefront?.hasCloudData]);
+
   // Reactive live IndexedDB queries (re-run on foreground resume too)
   const mainDesigns = useLiveQuery(async () => db.mainDesigns.toArray(), [refreshTick], undefined);
   const variants = useLiveQuery(async () => db.variants.toArray(), [refreshTick], undefined);
@@ -395,12 +452,57 @@ export default function App() {
   const safeVariants = variants ?? [];
   const safePhotos = photos ?? [];
 
+  const localHasData = safeMainDesigns.length > 0 || safeVariants.length > 0;
+  const usingCloudStore = Boolean(
+    cloudStorefront?.hasCloudData && (!isLoggedIn || !localHasData),
+  );
+
+  const effectiveMainDesigns = usingCloudStore
+    ? cloudStorefront!.mainDesigns
+    : safeMainDesigns;
+  const effectiveVariants = usingCloudStore
+    ? cloudStorefront!.variants
+    : safeVariants;
+  const effectivePhotos = useMemo(() => {
+    if (!usingCloudStore) return safePhotos;
+    const merged: DesignPhoto[] = [];
+    const seenVariantIds = new Set<string>();
+    for (const [vid, fullList] of Object.entries(cloudFullPhotos)) {
+      seenVariantIds.add(vid);
+      for (const p of fullList) merged.push(p);
+    }
+    for (const thumb of cloudStorefront!.coverPhotos) {
+      if (!seenVariantIds.has(thumb.variantId)) merged.push(thumb);
+    }
+    return merged;
+  }, [usingCloudStore, safePhotos, cloudFullPhotos, cloudStorefront]);
+
+  const effectiveSellerSettings: SellerSettings = useMemo(() => {
+    if (!cloudConfig || (isLoggedIn && localHasData)) return sellerSettings;
+    return {
+      ...sellerSettings,
+      businessName: cloudConfig.businessName || sellerSettings.businessName,
+      whatsappNumber: cloudConfig.whatsappNumber || sellerSettings.whatsappNumber,
+      currency: cloudConfig.currency || sellerSettings.currency,
+      defaultShareMessage:
+        cloudConfig.defaultShareMessage ?? sellerSettings.defaultShareMessage,
+      includeDesignNoInShare:
+        cloudConfig.includeDesignNoInShare ?? sellerSettings.includeDesignNoInShare,
+      codEnabled: cloudConfig.codEnabled,
+      onlinePaymentEnabled: cloudConfig.onlinePaymentEnabled,
+      paymentMethods: cloudConfig.paymentMethods,
+    };
+  }, [cloudConfig, isLoggedIn, localHasData, sellerSettings]);
+
+  const effectiveSellerWhatsapp =
+    effectiveSellerSettings.whatsappNumber || sellerWhatsapp;
+
   const { mainGroups, allVariants, availableColors, totalPhotoBytes, variantById, groupById } =
     useMemo(() => {
       const photosByVariant = new Map<string, DesignPhoto[]>();
       let bytes = 0;
 
-      for (const p of safePhotos) {
+      for (const p of effectivePhotos) {
         const reconstructedBlob = getPhotoBlob(p);
         const normalizedPhoto: DesignPhoto = reconstructedBlob
           ? { ...p, blob: reconstructedBlob }
@@ -415,12 +517,12 @@ export default function App() {
         bucket.sort((a, b) => a.sortOrder - b.sortOrder);
       }
 
-      const mainMap = new Map(safeMainDesigns.map((m) => [m.id, m]));
+      const mainMap = new Map(effectiveMainDesigns.map((m) => [m.id, m]));
       const variantDetailsList: VariantWithDetails[] = [];
       const variantsByMain = new Map<string, VariantWithDetails[]>();
       const colorStats = new Map<string, { name: string; hex: string; count: number }>();
 
-      for (const v of safeVariants) {
+      for (const v of effectiveVariants) {
         const parent = mainMap.get(v.mainDesignId);
         if (!parent) continue;
         const vPhotos = photosByVariant.get(v.id) ?? [];
@@ -452,7 +554,7 @@ export default function App() {
       // Default sort variants newest first
       variantDetailsList.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-      const groups: MainDesignWithDetails[] = safeMainDesigns
+      const groups: MainDesignWithDetails[] = effectiveMainDesigns
         .map((m) => {
           const vList = (variantsByMain.get(m.id) ?? []).sort((a, b) =>
             a.designNumber.localeCompare(b.designNumber, undefined, { numeric: true }),
@@ -476,7 +578,7 @@ export default function App() {
         variantById: new Map(variantDetailsList.map((v) => [v.id, v])),
         groupById: new Map(groups.map((g) => [g.id, g])),
       };
-    }, [safeMainDesigns, safeVariants, safePhotos]);
+    }, [effectiveMainDesigns, effectiveVariants, effectivePhotos]);
 
   const activeVariant = selectedVariantId ? (variantById.get(selectedVariantId) ?? null) : null;
   const activeGroup = selectedMainId ? (groupById.get(selectedMainId) ?? null) : null;
@@ -493,9 +595,13 @@ export default function App() {
     : [];
 
   const categories = useMemo(() => {
-    const usedCats = safeMainDesigns.map((m) => m.category ?? '').filter(Boolean);
-    return buildCategoryList(customCategories, usedCats);
-  }, [customCategories, safeMainDesigns]);
+    const usedCats = effectiveMainDesigns.map((m) => m.category ?? '').filter(Boolean);
+    const baseCats =
+      usingCloudStore && cloudConfig?.customCategories?.length
+        ? cloudConfig.customCategories
+        : customCategories;
+    return buildCategoryList(baseCats, usedCats);
+  }, [customCategories, cloudConfig?.customCategories, usingCloudStore, effectiveMainDesigns]);
 
   const handleCreateCategory = async (name: string) => {
     if (!isLoggedIn) {
@@ -505,6 +611,7 @@ export default function App() {
     const next = [...customCategories, name.trim()];
     setCustomCategories(next);
     await saveCustomCategories(next);
+    void pushPublicStoreConfig(sellerSettings, next).catch(() => {});
     notify(`Added category "${name.trim()}".`);
   };
 
@@ -516,6 +623,7 @@ export default function App() {
     const next = customCategories.filter((c) => c.toLowerCase() !== name.trim().toLowerCase());
     setCustomCategories(next);
     await saveCustomCategories(next);
+    void pushPublicStoreConfig(sellerSettings, next).catch(() => {});
     notify(`Removed category "${name}".`);
   };
 
@@ -654,7 +762,11 @@ export default function App() {
     return (
       <PublicOrderPage
         payload={publicOrderPayload}
-        canExitToApp={safeMainDesigns.length > 0 || safeVariants.length > 0}
+        canExitToApp={
+          safeMainDesigns.length > 0 ||
+          safeVariants.length > 0 ||
+          Boolean(cloudStorefront?.hasCloudData)
+        }
         onExitToApp={() => {
           try {
             window.history.replaceState(
@@ -680,9 +792,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleNavigate('home')}
-            className="text-base sm:text-lg font-bold tracking-tight text-[#14161A] whitespace-nowrap shrink-0"
+            className="text-base sm:text-lg font-bold tracking-tight text-[#14161A] whitespace-nowrap shrink-0 truncate max-w-[190px] sm:max-w-[260px]"
           >
-            {t('shortBrand', lang, true)}
+            {effectiveSellerSettings.businessName?.trim() || t('shortBrand', lang, true)}
           </button>
 
           {/* Zone 2: Desktop Single-Line Navigation Links */}
@@ -759,7 +871,7 @@ export default function App() {
         {!ready || dataLoading ? (
           <div className="flex flex-col items-center justify-center py-24 text-center">
             <div className="h-7 w-7 rounded-full border-2 border-[#D4D7DF] border-t-[#1D2B4F] animate-spin" />
-            <p className="mt-3 text-sm font-medium text-[#555963]">Loading offline catalogue...</p>
+            <p className="mt-3 text-sm font-medium text-[#555963]">Loading store...</p>
           </div>
         ) : (
           <>
@@ -767,10 +879,11 @@ export default function App() {
               <HomeView
                 mainGroups={mainGroups}
                 allVariants={allVariants}
-                totalPhotoCount={safePhotos.length}
+                totalPhotoCount={effectivePhotos.length}
                 totalPhotoBytes={totalPhotoBytes}
                 availableColors={availableColors}
                 lang={lang}
+                storeName={effectiveSellerSettings.businessName}
                 isLoggedIn={isLoggedIn}
                 onAddNew={() => openAddNew()}
                 onAddColorExisting={() => openAddColor()}
@@ -986,8 +1099,8 @@ export default function App() {
         open={Boolean(orderVariant)}
         initialVariant={orderVariant}
         siblingVariants={orderSiblingVariants}
-        sellerWhatsapp={sellerWhatsapp}
-        sellerSettings={sellerSettings}
+        sellerWhatsapp={effectiveSellerWhatsapp}
+        sellerSettings={effectiveSellerSettings}
         onSellerWhatsappChanged={(num) => {
           setSellerWhatsapp(num);
           setSellerSettings((prev) => ({ ...prev, whatsappNumber: num }));
@@ -1001,7 +1114,7 @@ export default function App() {
         open={Boolean(shareVariant)}
         variant={shareVariant}
         siblingVariants={shareSiblingVariants}
-        sellerSettings={sellerSettings}
+        sellerSettings={effectiveSellerSettings}
         onClose={() => goBackOrFallback({ shareVariantId: null })}
         onNotify={notify}
         onOpenOrderPreview={(orderUrl) => {
