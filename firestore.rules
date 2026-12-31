@@ -101,6 +101,35 @@ service cloud.firestore {
         && data.updatedBy is string && data.updatedBy.size() <= 128;
     }
 
+    function isValidHeroPoster(data) {
+      return data.keys().hasAll([
+          'enabled', 'kicker', 'headline', 'accentLine',
+          'subtitle', 'calloutLabel', 'calloutValue', 'calloutSub',
+          'buttonLabel', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'enabled', 'kicker', 'headline', 'accentLine',
+          'subtitle', 'calloutLabel', 'calloutValue', 'calloutSub',
+          'buttonLabel', 'imageDataUrl', 'updatedAt', 'updatedBy'
+        ])
+        && data.enabled is bool
+        && data.kicker is string && data.kicker.size() <= 40
+        && data.headline is string && data.headline.size() <= 40
+        && data.accentLine is string && data.accentLine.size() <= 40
+        && data.subtitle is string && data.subtitle.size() <= 120
+        && data.calloutLabel is string && data.calloutLabel.size() <= 30
+        && data.calloutValue is string && data.calloutValue.size() <= 24
+        && data.calloutSub is string && data.calloutSub.size() <= 40
+        && data.buttonLabel is string && data.buttonLabel.size() <= 24
+        && (!('imageDataUrl' in data) || (
+          data.imageDataUrl is string
+          && data.imageDataUrl.size() <= 750000
+          && data.imageDataUrl.matches('^data:image/(jpeg|webp|png);base64,.*$')
+        ))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() <= 128;
+    }
+
     function isValidCatalogueDesign(data) {
       return data.keys().hasAll([
           'mainDesignCode', 'title', 'description', 'createdAt', 'updatedAt', 'syncedAt'
@@ -383,6 +412,17 @@ service cloud.firestore {
           'includeDesignNoInShare', 'codEnabled', 'onlinePaymentEnabled',
           'paymentMethods', 'customCategories', 'updatedAt', 'updatedBy'
         ]);
+      allow delete: if isAdmin();
+    }
+
+    // ---- Store Hero Poster (/store/hero_poster) ----
+    match /store/hero_poster {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && isValidHeroPoster(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
       allow delete: if isAdmin();
     }
 

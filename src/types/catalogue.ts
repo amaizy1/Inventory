@@ -296,6 +296,20 @@ export interface SellerSettings {
   paymentMethods: PaymentMethodConfig[];
 }
 
+export interface HeroPosterConfig {
+  enabled: boolean;
+  kicker: string;
+  headline: string;
+  accentLine: string;
+  subtitle: string;
+  calloutLabel: string;
+  calloutValue: string;
+  calloutSub: string;
+  buttonLabel: string;
+  imageDataUrl?: string;
+  updatedAt?: string;
+}
+
 export interface BackupPayload {
   format: 'garment-design-catalogue-backup';
   version: 1;

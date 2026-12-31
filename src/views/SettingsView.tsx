@@ -31,6 +31,7 @@ import {
 import { subscribeCloudInquiries } from '../utils/inquiries';
 import type {
   CustomerInquiryRecord,
+  HeroPosterConfig,
   LanguageMode,
   OrderRecord,
   SellerSettings,
@@ -51,6 +52,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { CloudSyncCard } from '../components/CloudSyncCard';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { CustomerInquiriesSection } from '../components/CustomerInquiriesSection';
+import { HeroPosterSettingsSection } from '../components/HeroPosterSettingsSection';
 import { OrderHistorySection } from '../components/OrderHistorySection';
 import { PaymentMethodsSettingsSection } from '../components/PaymentMethodsSettingsSection';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -64,6 +66,8 @@ interface SettingsViewProps {
   variantById: Map<string, VariantWithDetails>;
   sellerWhatsapp: string;
   sellerSettings: SellerSettings;
+  heroPoster?: HeroPosterConfig | null;
+  onHeroPosterChange?: (next: HeroPosterConfig | null) => void;
   onSellerWhatsappChange: (num: string) => void;
   onSellerSettingsChange: (next: SellerSettings) => void;
   lang: LanguageMode;
@@ -83,6 +87,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   variantById,
   sellerWhatsapp,
   sellerSettings,
+  heroPoster = null,
+  onHeroPosterChange,
   onSellerWhatsappChange,
   onSellerSettingsChange,
   lang,
@@ -508,6 +514,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         cloudConnected={cloudConnected}
         cloudEmail={cloudEmail}
         sellerSettings={sellerSettings}
+        onNotify={onNotify}
+      />
+
+      {/* Home Store Poster (Banner Editor) */}
+      <HeroPosterSettingsSection
+        poster={heroPoster}
+        cloudConnected={cloudConnected}
+        onPosterChanged={(next) => onHeroPosterChange?.(next)}
         onNotify={onNotify}
       />
 

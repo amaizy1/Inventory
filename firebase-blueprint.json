@@ -34,6 +34,38 @@
         "updatedBy"
       ]
     },
+    "StoreHeroPoster": {
+      "title": "Store Hero Poster",
+      "description": "Homepage editorial fashion poster configuration with optional custom uploaded banner image (under Firestore 1 MiB cap). Publicly readable; writable strictly by verified store owner.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "kicker": { "type": "string", "maxLength": 40 },
+        "headline": { "type": "string", "maxLength": 40 },
+        "accentLine": { "type": "string", "maxLength": 40 },
+        "subtitle": { "type": "string", "maxLength": 120 },
+        "calloutLabel": { "type": "string", "maxLength": 30 },
+        "calloutValue": { "type": "string", "maxLength": 24 },
+        "calloutSub": { "type": "string", "maxLength": 40 },
+        "buttonLabel": { "type": "string", "maxLength": 24 },
+        "imageDataUrl": { "type": "string", "maxLength": 750000 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "enabled",
+        "kicker",
+        "headline",
+        "accentLine",
+        "subtitle",
+        "calloutLabel",
+        "calloutValue",
+        "calloutSub",
+        "buttonLabel",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
     "CatalogueDesign": {
       "title": "Catalogue Main Design",
       "description": "Public storefront main garment design metadata (title, description, category, price, fabric & size chart details). Readable by anyone; writable strictly by verified store owner.",
@@ -348,6 +380,10 @@
     "/store/public_config": {
       "schema": { "$ref": "StorePublicConfig" },
       "description": "Single public config document holding store WhatsApp, currency, categories, COD/online flags, and active UPI/Bank payment accounts."
+    },
+    "/store/hero_poster": {
+      "schema": { "$ref": "StoreHeroPoster" },
+      "description": "Single public homepage fashion hero poster config with optional compressed banner photo; writable strictly by verified store owner."
     },
     "/catalogue_designs/{designId}": {
       "schema": { "$ref": "CatalogueDesign" },

@@ -26,6 +26,7 @@ import { useOnlineStatus } from './hooks/usePWAInstall';
 import type {
   DesignPhoto,
   DesignsViewMode,
+  HeroPosterConfig,
   LanguageMode,
   MainDesignWithDetails,
   NavTab,
@@ -33,6 +34,7 @@ import type {
   VariantWithDetails,
 } from './types/catalogue';
 import { buildCategoryList } from './utils/categories';
+import { loadLocalHeroPoster, subscribeCloudHeroPoster } from './utils/heroPoster';
 import { t } from './utils/i18n';
 import { getPhotoBlob } from './utils/imageUtils';
 import { readOrderLinkFromHash, type PublicOrderLinkPayload } from './utils/shareUtils';
@@ -119,6 +121,7 @@ export default function App() {
   const [cloudConfig, setCloudConfig] = useState<CloudPublicStoreConfig | null>(null);
   const [cloudStorefront, setCloudStorefront] = useState<CloudStorefrontData | null>(null);
   const [cloudFullPhotos, setCloudFullPhotos] = useState<Record<string, DesignPhoto[]>>({});
+  const [heroPoster, setHeroPoster] = useState<HeroPosterConfig | null>(() => loadLocalHeroPoster());
 
   // Track navigation depth so on-screen back/close buttons never exit the app
   const depthRef = useRef(0);
@@ -418,6 +421,18 @@ export default function App() {
       cancelled = true;
     };
   }, [refreshTick]);
+
+  // Real-time public Home Store Poster subscription (owner updates appear live for customers)
+  useEffect(() => {
+    const unsub = subscribeCloudHeroPoster((next) => {
+      if (next) {
+        setHeroPoster(next);
+      } else {
+        setHeroPoster(loadLocalHeroPoster());
+      }
+    });
+    return unsub;
+  }, []);
 
   // Lazily fetch full-resolution gallery photos for whichever cloud variant is opened
   useEffect(() => {
@@ -958,6 +973,7 @@ export default function App() {
                 availableColors={availableColors}
                 lang={lang}
                 storeName={effectiveSellerSettings.businessName}
+                heroPoster={heroPoster}
                 isLoggedIn={isLoggedIn}
                 onAddNew={() => openAddNew()}
                 onAddColorExisting={() => openAddColor()}
@@ -972,6 +988,13 @@ export default function App() {
                     designsViewMode: 'numbers',
                     designsColorFilter: colorName,
                     designsCategoryFilter: '',
+                  });
+                }}
+                onFilterByCategory={(categoryName) => {
+                  handleNavigate('designs', {
+                    designsViewMode: 'numbers',
+                    designsColorFilter: '',
+                    designsCategoryFilter: categoryName,
                   });
                 }}
                 onViewAllDesigns={(mode) => {
@@ -1056,6 +1079,8 @@ export default function App() {
                 variantById={variantById}
                 sellerWhatsapp={sellerWhatsapp}
                 sellerSettings={sellerSettings}
+                heroPoster={heroPoster}
+                onHeroPosterChange={setHeroPoster}
                 onSellerWhatsappChange={(num) => {
                   setSellerWhatsapp(num);
                   setSellerSettings((prev) => ({ ...prev, whatsappNumber: num }));

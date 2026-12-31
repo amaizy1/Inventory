@@ -1,16 +1,16 @@
 import React, { useMemo } from 'react';
-import { ChevronRight, Plus, Palette, FolderPlus, Truck, HelpCircle } from 'lucide-react';
+import { ChevronRight, Plus, FolderPlus } from 'lucide-react';
 import type {
+  HeroPosterConfig,
   LanguageMode,
   MainDesignWithDetails,
   VariantWithDetails,
 } from '../types/catalogue';
 import { t } from '../utils/i18n';
-import { formatBytes } from '../utils/imageUtils';
 import { getHomeSuggestedVariants } from '../utils/recommendations';
 import { ColorDot } from '../components/ColorDot';
+import { FashionStoreHero } from '../components/FashionStoreHero';
 import { MainDesignCard } from '../components/MainDesignCard';
-import { PWAInstallButton } from '../components/PWAInstallButton';
 import { SuggestedProductsSection } from '../components/SuggestedProductsSection';
 import { VariantCard } from '../components/VariantCard';
 
@@ -22,6 +22,7 @@ interface HomeViewProps {
   availableColors: { name: string; hex: string; count: number }[];
   lang: LanguageMode;
   storeName?: string;
+  heroPoster?: HeroPosterConfig | null;
   isLoggedIn?: boolean;
   onAddNew: () => void;
   onAddColorExisting: () => void;
@@ -32,6 +33,7 @@ interface HomeViewProps {
   onTrackOrder?: () => void;
   onAskSeller?: () => void;
   onFilterByColor: (colorName: string) => void;
+  onFilterByCategory?: (categoryName: string) => void;
   onViewAllDesigns: (mode: 'numbers' | 'grouped') => void;
 }
 
@@ -43,6 +45,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   availableColors,
   lang,
   storeName,
+  heroPoster,
   isLoggedIn = false,
   onAddNew,
   onAddColorExisting,
@@ -53,6 +56,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onTrackOrder,
   onAskSeller,
   onFilterByColor,
+  onFilterByCategory,
   onViewAllDesigns,
 }) => {
   const recentVariants = allVariants.slice(0, 8);
@@ -61,107 +65,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
     () => (allVariants.length >= 2 ? getHomeSuggestedVariants(allVariants, 8) : []),
     [allVariants],
   );
-  const headline = storeName?.trim() || t('appName', lang, true);
 
   return (
     <div className="space-y-7 pb-8">
-      {/* Primary Hero / Action Area */}
-      <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#14161A] text-balance">
-              {headline}
-            </h1>
-            <p className="mt-1 text-sm text-[#555963]">
-              {isLoggedIn
-                ? lang === 'hi'
-                  ? 'डिज़ाइन, नंबर, रंग और फ़ोटो — लोकल + ऑनलाइन स्टोर।'
-                  : 'Manage designs, prices, photos & live online store.'
-                : lang === 'hi'
-                  ? 'नए डिज़ाइन देखें, रंग व साइज चुनें और COD या ऑनलाइन पेमेंट से ऑर्डर करें।'
-                  : 'Browse live designs, pick color & size, and order via COD or Online Pay.'}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onTrackOrder ? (
-              <button
-                type="button"
-                onClick={onTrackOrder}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] px-3.5 text-xs font-semibold text-[#14161A] hover:border-[#1D2B4F] hover:text-[#1D2B4F] whitespace-nowrap transition-colors"
-              >
-                <Truck className="h-4 w-4 text-[#1D2B4F]" />
-                <span>{lang === 'hi' ? 'ऑर्डर ट्रैक करें' : 'Track Order'}</span>
-              </button>
-            ) : null}
-            {onAskSeller ? (
-              <button
-                type="button"
-                onClick={onAskSeller}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 text-xs font-semibold text-[#1D2B4F] hover:bg-[#E0E7FF] whitespace-nowrap transition-colors"
-              >
-                <HelpCircle className="h-4 w-4 text-[#1D2B4F]" />
-                <span>{lang === 'hi' ? 'सवाल पूछें' : 'Ask Seller'}</span>
-              </button>
-            ) : null}
-            <PWAInstallButton variant="compact" label={t('installApp', lang, true)} />
-          </div>
-        </div>
-
-        {/* Prominent Primary Actions (visible after login) */}
-        {isLoggedIn ? (
-          <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={onAddNew}
-              className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-5 text-sm sm:text-base font-semibold text-white hover:bg-[#15203B] active:scale-[0.99] transition-all"
-            >
-              <Plus className="h-5 w-5" />
-              <span>{t('addNewDesign', lang, true)}</span>
-            </button>
-
-            {mainGroups.length > 0 ? (
-              <button
-                type="button"
-                onClick={onAddColorExisting}
-                className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl border border-[#D4D7DF] bg-[#F8F8FA] px-5 text-sm sm:text-base font-semibold text-[#14161A] hover:bg-[#F1F2F6] active:scale-[0.99] transition-all"
-              >
-                <Palette className="h-4.5 w-4.5 text-[#1D2B4F]" />
-                <span>{t('addColorExisting', lang, true)}</span>
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Compact Summary Row (Tabular Numerals, No Pills) */}
-        <div
-          className={`mt-5 pt-4 border-t border-[#EFEFF4] grid gap-4 ${
-            isLoggedIn ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'
-          }`}
-        >
-          <div>
-            <div className="text-xl font-bold text-[#14161A] tabular-nums">{mainGroups.length}</div>
-            <div className="text-xs text-[#7F8594]">{t('totalMainDesigns', lang, true)}</div>
-          </div>
-          <div>
-            <div className="text-xl font-bold text-[#14161A] tabular-nums">{allVariants.length}</div>
-            <div className="text-xs text-[#7F8594]">{t('totalDesignNumbers', lang, true)}</div>
-          </div>
-          {isLoggedIn ? (
-            <>
-              <div>
-                <div className="text-xl font-bold text-[#14161A] tabular-nums">{totalPhotoCount}</div>
-                <div className="text-xs text-[#7F8594]">{t('totalPhotos', lang, true)}</div>
-              </div>
-              <div>
-                <div className="text-xl font-bold text-[#14161A] tabular-nums">
-                  {formatBytes(totalPhotoBytes)}
-                </div>
-                <div className="text-xs text-[#7F8594]">{t('storageUsed', lang, true)}</div>
-              </div>
-            </>
-          ) : null}
-        </div>
-      </section>
+      {/* Fashion Store Hero Poster + Circular Category Story Strip */}
+      <FashionStoreHero
+        mainGroups={mainGroups}
+        allVariants={allVariants}
+        totalPhotoCount={totalPhotoCount}
+        totalPhotoBytes={totalPhotoBytes}
+        lang={lang}
+        storeName={storeName}
+        heroPoster={heroPoster}
+        isLoggedIn={isLoggedIn}
+        onShopNow={() => onViewAllDesigns('numbers')}
+        onSelectCategory={(category) => {
+          if (onFilterByCategory) {
+            onFilterByCategory(category);
+          } else {
+            onViewAllDesigns('numbers');
+          }
+        }}
+        onAddNew={onAddNew}
+        onAddColorExisting={onAddColorExisting}
+        onTrackOrder={onTrackOrder}
+        onAskSeller={onAskSeller}
+      />
 
       {mainGroups.length === 0 ? (
         <section className="rounded-2xl border border-dashed border-[#C7CAD4] bg-white p-10 text-center">
