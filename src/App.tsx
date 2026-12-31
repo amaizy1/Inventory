@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Settings,
+  Truck,
   UserCheck,
   WifiOff,
 } from 'lucide-react';
@@ -48,10 +49,12 @@ import {
 } from './utils/catalogueCloudSync';
 import { AddDesignSheet } from './components/AddDesignSheet';
 import { AdminAuthModal } from './components/AdminAuthModal';
+import { AskSellerSheet } from './components/AskSellerSheet';
 import { BuyNowOrderSheet } from './components/BuyNowOrderSheet';
 import { MainDesignDetailSheet } from './components/MainDesignDetailSheet';
 import { PublicOrderPage } from './components/PublicOrderPage';
 import { ShareProductSheet } from './components/ShareProductSheet';
+import { TrackOrderSheet } from './components/TrackOrderSheet';
 import { VariantDetailSheet } from './components/VariantDetailSheet';
 import { CategoriesView } from './views/CategoriesView';
 import { DesignsView } from './views/DesignsView';
@@ -104,6 +107,8 @@ export default function App() {
   const [orderVariantId, setOrderVariantId] = useState<string | null>(null);
   const [shareVariantId, setShareVariantId] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [trackOrderOpen, setTrackOrderOpen] = useState(false);
+  const [askSellerOpen, setAskSellerOpen] = useState(false);
 
   // Admin session (held strictly in JS memory — auto-locks on reload)
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -820,6 +825,17 @@ export default function App() {
 
           {/* Zone 3: Add Design (logged in) + Language + Login Icon */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTrackOrderOpen(true)}
+              aria-label="Track Order"
+              title="Track Order"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E4E5EB] bg-[#F8F8FA] px-2.5 sm:px-3 text-xs font-semibold text-[#14161A] hover:border-[#1D2B4F] hover:text-[#1D2B4F] whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Truck className="h-4 w-4 text-[#1D2B4F]" />
+              <span className="hidden sm:inline">{lang === 'hi' ? 'ट्रैक ऑर्डर' : 'Track Order'}</span>
+            </button>
+
             {isLoggedIn ? (
               <button
                 type="button"
@@ -891,6 +907,8 @@ export default function App() {
                 onOpenMainDesign={openMainDesignSheet}
                 onBuyNow={openBuyNow}
                 onShareProduct={openShareProduct}
+                onTrackOrder={() => setTrackOrderOpen(true)}
+                onAskSeller={() => setAskSellerOpen(true)}
                 onFilterByColor={(colorName) => {
                   handleNavigate('designs', {
                     designsViewMode: 'numbers',
@@ -1059,6 +1077,7 @@ export default function App() {
       <VariantDetailSheet
         variant={activeVariant}
         siblingVariants={siblingVariants}
+        allVariants={allVariants}
         lang={lang}
         isLoggedIn={isLoggedIn}
         lightboxOpen={lightboxOpen}
@@ -1073,6 +1092,7 @@ export default function App() {
         }}
         onClose={() => goBackOrFallback({ selectedVariantId: null, lightboxOpen: false })}
         onSelectSibling={(id) => replaceNavState({ selectedVariantId: id, lightboxOpen: false })}
+        onSelectSuggested={(id) => openVariantSheet(id)}
         onOpenMainDesign={openMainDesignSheet}
         onAddColorToMain={(mainId) => openAddColor(mainId)}
         onBuyNow={openBuyNow}
@@ -1083,6 +1103,7 @@ export default function App() {
       {/* Full-Height Main Design Detail View */}
       <MainDesignDetailSheet
         group={activeGroup}
+        allVariants={allVariants}
         categories={categories}
         lang={lang}
         isLoggedIn={isLoggedIn}
@@ -1160,6 +1181,24 @@ export default function App() {
         }}
         onLogout={handleLogout}
         onOpenSettings={() => handleNavigate('settings')}
+      />
+
+      {/* Customer Order Tracking Sheet (Mobile / Email / Order ID) */}
+      <TrackOrderSheet
+        open={trackOrderOpen}
+        sellerWhatsapp={effectiveSellerWhatsapp}
+        businessName={effectiveSellerSettings.businessName}
+        onClose={() => setTrackOrderOpen(false)}
+        onNotify={notify}
+      />
+
+      {/* Customer Ask Seller & Track Answer Sheet */}
+      <AskSellerSheet
+        open={askSellerOpen}
+        sellerWhatsapp={effectiveSellerWhatsapp}
+        businessName={effectiveSellerSettings.businessName}
+        onClose={() => setAskSellerOpen(false)}
+        onNotify={notify}
       />
     </div>
   );

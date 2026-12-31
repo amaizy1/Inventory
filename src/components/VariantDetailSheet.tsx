@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -40,19 +40,23 @@ import {
   parsePriceInput,
   triggerBlobDownload,
 } from '../utils/imageUtils';
+import { getSuggestedVariantsForProduct } from '../utils/recommendations';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PhotoLightbox } from './PhotoLightbox';
 import { ProductDetailsView } from './ProductDetailsSection';
+import { SuggestedProductsSection } from './SuggestedProductsSection';
 
 interface VariantDetailSheetProps {
   variant: VariantWithDetails | null;
   siblingVariants: VariantWithDetails[];
+  allVariants?: VariantWithDetails[];
   lang: LanguageMode;
   isLoggedIn?: boolean;
   onClose: () => void;
   onSelectSibling: (variantId: string) => void;
+  onSelectSuggested?: (variantId: string) => void;
   onOpenMainDesign: (mainDesignId: string) => void;
   onAddColorToMain?: (mainDesignId: string) => void;
   onBuyNow?: (variantId: string) => void;
@@ -65,10 +69,12 @@ interface VariantDetailSheetProps {
 export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
   variant,
   siblingVariants,
+  allVariants = [],
   lang,
   isLoggedIn = false,
   onClose,
   onSelectSibling,
+  onSelectSuggested,
   onOpenMainDesign,
   onAddColorToMain,
   onBuyNow,
@@ -100,6 +106,12 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
 
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+
+  const suggestedVariants = useMemo(() => {
+    if (!variant || allVariants.length < 2) return [];
+    return getSuggestedVariantsForProduct(variant, allVariants, 6);
+  }, [variant, allVariants]);
 
   useEffect(() => {
     if (!variant) return;
@@ -117,6 +129,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
     );
     setEditNotes(variant.notes);
     setEditError(null);
+    scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [variant?.id]);
 
   useEffect(() => {
@@ -261,7 +274,10 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
       </header>
 
       {/* Scrollable Body */}
-      <div className={`flex-1 overflow-y-auto ${onBuyNow ? 'pb-24' : 'pb-safe'}`}>
+      <div
+        ref={scrollBodyRef}
+        className={`flex-1 overflow-y-auto ${onBuyNow ? 'pb-24' : 'pb-safe'}`}
+      >
         <div className="mx-auto max-w-5xl px-0.5 py-2 grid grid-cols-1 lg:grid-cols-12 gap-2 items-start">
           {/* Left: Photo Gallery */}
           <div className="lg:col-span-7 space-y-3">
@@ -767,6 +783,24 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
             ) : null}
           </div>
         </div>
+
+        {/* Similar & Suggested Products (cross-sell) */}
+        {suggestedVariants.length > 0 ? (
+          <div className="mx-auto max-w-5xl px-0.5 pt-4 pb-2">
+            <SuggestedProductsSection
+              title={lang === 'hi' ? 'मिलते-जुलते और सुझाए गए प्रोडक्ट्स' : 'Similar & Suggested Products'}
+              subtitle={
+                lang === 'hi'
+                  ? 'कैटेगरी, फैब्रिक और कीमत के आधार पर'
+                  : 'Picked for you based on category, fabric & price'
+              }
+              variants={suggestedVariants}
+              onOpenVariant={(id) => (onSelectSuggested ? onSelectSuggested(id) : onSelectSibling(id))}
+              onBuyNow={onBuyNow}
+              onShareProduct={onShareProduct}
+            />
+          </div>
+        ) : null}
       </div>
 
       {/* Prominent Sticky Buy Now Bar */}

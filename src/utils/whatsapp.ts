@@ -49,9 +49,11 @@ export function formatCombinedAddress(parts: {
 }
 
 export interface OrderMessageInput {
+  orderCode?: string;
   customerName: string;
   mobileNumber: string;
   whatsappNumber?: string;
+  customerEmail?: string;
   deliveryAddress: string;
   houseFlatNumber: string;
   areaLocality: string;
@@ -112,9 +114,10 @@ export function buildOrderWhatsAppMessage(input: OrderMessageInput): string {
   const lines: string[] = [
     'NEW CUSTOMER ORDER',
     '',
+    input.orderCode?.trim() ? `Order ID: ${input.orderCode.trim()}` : '',
     'Product Photo: Original Product Image',
     `Print Number: ${printNo}`,
-  ];
+  ].filter((l, i, arr) => l !== '' || (i > 0 && arr[i - 1] !== ''));
 
   if (input.productName?.trim()) {
     lines.push(`Product Name: ${input.productName.trim()}`);
@@ -133,6 +136,9 @@ export function buildOrderWhatsAppMessage(input: OrderMessageInput): string {
     digitsOnly(input.mobileNumber) !== digitsOnly(waDisplay)
   ) {
     lines.push(`Mobile Number: ${input.mobileNumber.trim()}`);
+  }
+  if (input.customerEmail?.trim()) {
+    lines.push(`Email: ${input.customerEmail.trim()}`);
   }
 
   lines.push(

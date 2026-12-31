@@ -11,6 +11,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  ShoppingBag,
 } from 'lucide-react';
 import {
   ensureVariantShareCode,
@@ -35,6 +36,7 @@ import {
   shareFullPhotoNative,
 } from '../utils/shareUtils';
 import { submitCloudOrder } from '../utils/cloudSync';
+import { generateOrderCode, isValidEmail } from '../utils/orderTracking';
 import {
   buildOrderWhatsAppMessage,
   buildWhatsAppOrderUrl,
@@ -76,6 +78,8 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
   const [mobileNumber, setMobileNumber] = useState('');
   const [sameAsMobile, setSameAsMobile] = useState(true);
   const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [orderCode, setOrderCode] = useState('');
   const [houseFlatNumber, setHouseFlatNumber] = useState('');
   const [areaLocality, setAreaLocality] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
@@ -93,10 +97,14 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [submittingMode, setSubmittingMode] = useState<'app' | 'whatsapp' | null>(null);
   const [sharingPhoto, setSharingPhoto] = useState(false);
   const [savedOrder, setSavedOrder] = useState<OrderRecord | null>(null);
+  const [savedOrderMode, setSavedOrderMode] = useState<'app' | 'whatsapp'>('app');
+  const [savedCloudSynced, setSavedCloudSynced] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   // Payment mode & transaction verification fields
   const [paymentMode, setPaymentMode] = useState<OrderPaymentMode>('cod');
@@ -115,12 +123,16 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     setQuantity(1);
     setErrors({});
     setSavedOrder(null);
+    setSavedOrderMode('app');
+    setSavedCloudSynced(false);
+    setSubmittingMode(null);
     setShowPreview(false);
     setPaymentMode(sellerSettings?.codEnabled === false ? 'online' : 'cod');
     setTransactionId('');
     setPayerName('');
     setPaidAmount('');
     setPaymentDate(new Date().toISOString().slice(0, 10));
+    setOrderCode(generateOrderCode());
     setInlineSellerWa(sellerWhatsapp);
     setResolvedPrintNumber(formatDisplayPrintNumber(initialVariant.shareCode, initialVariant.designNumber));
     // Keep body scroll locked while sheet is open
@@ -184,9 +196,11 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     Number.isFinite(parsedPaidAmount) && parsedPaidAmount > 0 ? parsedPaidAmount : undefined;
 
   const messagePreview = buildOrderWhatsAppMessage({
+    orderCode,
     customerName,
     mobileNumber,
     whatsappNumber: effectiveWaNumber,
+    customerEmail: customerEmail.trim() || undefined,
     houseFlatNumber,
     areaLocality,
     deliveryAddress,
@@ -255,6 +269,9 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     if (!sameAsMobile && whatsappNumber.trim() && !isValidMobileNumber(whatsappNumber)) {
       next.whatsappNumber = 'Enter a valid 10-digit WhatsApp number.';
     }
+    if (customerEmail.trim() && !isValidEmail(customerEmail)) {
+      next.customerEmail = 'Enter a valid email address.';
+    }
     if (!deliveryAddress.trim()) {
       next.deliveryAddress = 'Full delivery address is mandatory.';
     }
@@ -319,8 +336,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     }
   };
 
-  const handleSubmitOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitOrder = async (mode: 'app' | 'whatsapp') => {
     if (submitting) return;
     if (!validateForm()) {
       onNotify('Please fix the highlighted order details.');
@@ -328,6 +344,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     }
 
     setSubmitting(true);
+    setSubmittingMode(mode);
     try {
       let ensuredPrintNo = printNumber;
       if (!activeVariant.shareCode || !/^f-\d{6,}$/i.test(activeVariant.shareCode.trim())) {
@@ -339,10 +356,13 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
         }
       }
 
+      const activeOrderCode = savedOrder?.orderCode || orderCode || generateOrderCode();
       const finalMessage = buildOrderWhatsAppMessage({
+        orderCode: activeOrderCode,
         customerName,
         mobileNumber,
         whatsappNumber: effectiveWaNumber,
+        customerEmail: customerEmail.trim() || undefined,
         houseFlatNumber,
         areaLocality,
         deliveryAddress,
@@ -373,6 +393,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
       });
 
       const payload = {
+        orderCode: activeOrderCode,
         variantId: activeVariant.id,
         mainDesignId: activeVariant.mainDesign.id,
         designNumber: activeVariant.designNumber,
@@ -383,9 +404,11 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
         quantity: safeQty,
         unitPrice,
         totalAmount,
+        currency,
         customerName: customerName.trim(),
         mobileNumber: mobileNumber.trim(),
         whatsappNumber: effectiveWaNumber || mobileNumber.trim(),
+        customerEmail: customerEmail.trim().toLowerCase() || undefined,
         deliveryAddress: deliveryAddress.trim(),
         houseFlatNumber: houseFlatNumber.trim(),
         areaLocality: areaLocality.trim(),
@@ -432,12 +455,13 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
       setSavedOrder(record);
       onOrderSaved?.(record);
 
-      // Sync new order to Admin's live Cloud Order History (same ID so mergedOrders deduplicates cleanly)
+      // Sync order to Admin's live Cloud Order History + Tracking (same ID so mergedOrders deduplicates cleanly)
       let syncedToCloud = false;
-      if (isNewOrder) {
+      if (isNewOrder || (mode === 'app' && !savedCloudSynced)) {
         try {
           const cloudTask = submitCloudOrder({
             id: record.id,
+            orderCode: activeOrderCode,
             variantId: record.variantId,
             mainDesignId: record.mainDesignId,
             designNumber: record.designNumber,
@@ -452,6 +476,7 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
             customerName: record.customerName,
             mobileNumber: record.mobileNumber,
             whatsappNumber: record.whatsappNumber,
+            customerEmail: record.customerEmail,
             deliveryAddress: record.deliveryAddress,
             houseFlatNumber: record.houseFlatNumber,
             areaLocality: record.areaLocality,
@@ -474,31 +499,51 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
             .catch(() => {
               // Offline or cloud unavailable — order stays saved locally
             });
+          const timeoutMs = mode === 'app' ? 6000 : 2500;
           await Promise.race([
             cloudTask,
-            new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+            new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
           ]);
         } catch {
           // Non-blocking fallback
         }
+      } else {
+        syncedToCloud = savedCloudSynced;
       }
 
-      // Prefer sharing full original product photo + order message via native share sheet when available
-      if (activeVariant.coverPhoto) {
-        await handleSharePhotoWithOrder(record.messageText, ensuredPrintNo);
+      setSavedOrderMode(mode);
+      setSavedCloudSynced(syncedToCloud);
+
+      if (mode === 'whatsapp') {
+        // Prefer sharing full original product photo + order message via native share sheet when available
+        if (activeVariant.coverPhoto) {
+          await handleSharePhotoWithOrder(record.messageText, ensuredPrintNo);
+        } else {
+          openExternalLinkSafe(buildWhatsAppOrderUrl(activeSellerNumber, record.messageText));
+        }
+        onNotify(
+          syncedToCloud
+            ? 'Order saved & synced to Cloud (Awaiting Seller Confirmation).'
+            : 'Order saved locally (Awaiting Seller Confirmation).',
+        );
       } else {
-        openExternalLinkSafe(buildWhatsAppOrderUrl(activeSellerNumber, record.messageText));
+        onNotify(
+          syncedToCloud
+            ? `Order ${activeOrderCode} placed in app! Awaiting seller confirmation.`
+            : 'Saved on device — could not reach online server right now.',
+        );
       }
-      onNotify(
-        syncedToCloud
-          ? 'Order saved & synced to Cloud (Awaiting Seller Confirmation).'
-          : 'Order saved locally (Awaiting Seller Confirmation).',
-      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to save order.');
     } finally {
       setSubmitting(false);
+      setSubmittingMode(null);
     }
+  };
+
+  const handleSubmitOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitOrder('app');
   };
 
   const handleCopyMessage = (text: string) => {
@@ -538,7 +583,11 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
           </button>
           <div className="min-w-0">
             <h2 className="text-base font-bold text-[#14161A] truncate">
-              {savedOrder ? 'Order Saved' : 'Order Details'}
+              {savedOrder
+                ? savedOrderMode === 'app'
+                  ? 'Order Placed'
+                  : 'Order Saved'
+                : 'Order Details'}
             </h2>
           </div>
         </div>
@@ -599,14 +648,72 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
             /* Post-submit Honest Pending Confirmation Screen */
             <div className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-4">
               <div className="flex items-start gap-3">
-                <CheckCircle2 className="h-6 w-6 text-[#D97706] shrink-0 mt-0.5" />
-                <div>
+                <CheckCircle2
+                  className={`h-6 w-6 shrink-0 mt-0.5 ${
+                    savedOrderMode === 'app' && savedCloudSynced
+                      ? 'text-[#059669]'
+                      : 'text-[#D97706]'
+                  }`}
+                />
+                <div className="min-w-0">
                   <h3 className="text-base font-bold text-[#14161A]">
-                    Order Saved — Pending Seller Confirmation
+                    {savedOrderMode === 'app'
+                      ? savedCloudSynced
+                        ? 'Order Placed in App — Pending Confirmation'
+                        : 'Order Saved Locally — Offline'
+                      : 'Order Saved — Pending Seller Confirmation'}
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-[#555963]">
-                    Your order is <strong>not confirmed yet</strong>. Send the message on WhatsApp
-                    so the seller can confirm availability and delivery.
+                    {savedOrderMode === 'app' ? (
+                      savedCloudSynced ? (
+                        <>
+                          Your order has been sent directly to the store without WhatsApp. It is{' '}
+                          <strong>Pending Confirmation</strong> until the seller reviews and accepts
+                          it.
+                        </>
+                      ) : (
+                        <>
+                          Could not reach the online server right now, so this order was saved on
+                          this device. Check your internet or send it on WhatsApp as a backup.
+                        </>
+                      )
+                    ) : (
+                      <>
+                        Your order is <strong>not confirmed yet</strong>. Send the message on
+                        WhatsApp so the seller can confirm availability and delivery.
+                      </>
+                    )}
+                  </p>
+                  {savedOrder.orderCode ? (
+                    <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#EEF2FF] border border-[#C7D2FE] px-2.5 py-1">
+                      <span className="font-mono text-xs font-bold text-[#1D2B4F]">
+                        Order ID: {savedOrder.orderCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void copyTextSafe(savedOrder.orderCode || '').then((ok) => {
+                            if (ok) {
+                              setCopiedCode(true);
+                              window.setTimeout(() => setCopiedCode(false), 1600);
+                              onNotify('Order ID copied.');
+                            }
+                          });
+                        }}
+                        className="text-[#1D2B4F] hover:opacity-75"
+                        aria-label="Copy Order ID"
+                      >
+                        {copiedCode ? (
+                          <Check className="h-3.5 w-3.5 text-[#059669]" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  ) : null}
+                  <p className="mt-1.5 text-[11px] text-[#7F8594]">
+                    Track delivery &amp; return status anytime in <strong>Track Order</strong> using
+                    your Mobile Number, Email, or Order ID.
                   </p>
                 </div>
               </div>
@@ -618,41 +725,56 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
               </div>
 
               <div className="space-y-2">
-                {activeVariant.coverPhoto ? (
-                  <button
-                    type="button"
-                    disabled={sharingPhoto}
-                    onClick={() =>
-                      void handleSharePhotoWithOrder(
-                        savedOrder.messageText,
-                        savedOrder.shareCode || printNumber,
-                      )
-                    }
-                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-4 text-sm font-bold text-white hover:bg-[#15203B] disabled:opacity-60 transition-colors"
-                  >
-                    <ImagePlus className="h-4.5 w-4.5" />
-                    <span>
-                      {sharingPhoto
-                        ? 'Preparing Full Photo...'
-                        : '1. Share Full Photo + Order Message'}
-                    </span>
-                  </button>
-                ) : null}
+                {savedOrderMode === 'whatsapp' ? (
+                  <>
+                    {activeVariant.coverPhoto ? (
+                      <button
+                        type="button"
+                        disabled={sharingPhoto}
+                        onClick={() =>
+                          void handleSharePhotoWithOrder(
+                            savedOrder.messageText,
+                            savedOrder.shareCode || printNumber,
+                          )
+                        }
+                        className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-4 text-sm font-bold text-white hover:bg-[#15203B] disabled:opacity-60 transition-colors"
+                      >
+                        <ImagePlus className="h-4.5 w-4.5" />
+                        <span>
+                          {sharingPhoto
+                            ? 'Preparing Full Photo...'
+                            : '1. Share Full Photo + Order Message'}
+                        </span>
+                      </button>
+                    ) : null}
 
-                <a
-                  href={whatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] transition-colors"
-                >
-                  <MessageCircle className="h-5 w-5" />
-                  <span>
-                    {activeVariant.coverPhoto
-                      ? '2. Open WhatsApp Order Message'
-                      : 'Open WhatsApp to Send Order'}
-                  </span>
-                  <ExternalLink className="h-4 w-4 opacity-80" />
-                </a>
+                    <a
+                      href={whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] transition-colors"
+                    >
+                      <MessageCircle className="h-5 w-5" />
+                      <span>
+                        {activeVariant.coverPhoto
+                          ? '2. Open WhatsApp Order Message'
+                          : 'Open WhatsApp to Send Order'}
+                      </span>
+                      <ExternalLink className="h-4 w-4 opacity-80" />
+                    </a>
+                  </>
+                ) : (
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-4 text-xs font-bold text-[#15803D] hover:bg-[#DCFCE7] transition-colors"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    <span>Also Send on WhatsApp (Optional)</span>
+                    <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+                  </a>
+                )}
 
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -918,6 +1040,33 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-xs font-semibold text-[#555963] mb-1">
+                    Email Address <span className="text-[#7F8594] font-normal">(Optional — for tracking)</span>
+                  </label>
+                  <input
+                    type="email"
+                    inputMode="email"
+                    value={customerEmail}
+                    onChange={(e) => {
+                      setCustomerEmail(e.target.value);
+                      clearFieldError('customerEmail');
+                    }}
+                    placeholder="e.g. name@example.com"
+                    className={`w-full min-h-[44px] rounded-xl border px-3 text-sm text-[#14161A] focus:outline-none ${
+                      errors.customerEmail
+                        ? 'border-[#B91C1C] bg-[#FEF2F2]'
+                        : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                    }`}
+                  />
+                  {errors.customerEmail ? (
+                    <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[#B91C1C]">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      {errors.customerEmail}
+                    </p>
+                  ) : null}
+                </div>
+
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-semibold text-[#555963] mb-1">
@@ -1095,8 +1244,9 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
                   </pre>
                 ) : null}
                 <p className="text-[11px] text-[#7F8594]">
-                  Note: Order stays <strong>Awaiting Confirmation</strong>. You must press Send
-                  manually in WhatsApp.
+                  Choose <strong>Place Order</strong> to order directly in the app (no WhatsApp
+                  needed), or <strong>WhatsApp Order</strong> to send your order on WhatsApp. Both
+                  stay <strong>Pending Confirmation</strong> until the seller confirms.
                 </p>
               </div>
             </form>
@@ -1106,23 +1256,36 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
 
       {/* Sticky Bottom Action Bar */}
       {!savedOrder ? (
-        <div className="border-t border-[#E4E5EB] bg-white px-3 sm:px-5 py-3 pb-safe shrink-0">
-          <div className="mx-auto max-w-xl flex items-center gap-3">
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-[#7F8594]">Total Amount</div>
-              <div className="text-lg font-bold text-[#14161A] tabular-nums leading-tight">
+        <div className="border-t border-[#E4E5EB] bg-white px-3 sm:px-5 pt-2.5 pb-3 pb-safe shrink-0 shadow-[0_-4px_16px_rgba(20,22,26,0.06)]">
+          <div className="mx-auto max-w-xl space-y-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-xs font-medium text-[#7F8594]">Total Amount</span>
+              <span className="text-base font-bold text-[#14161A] tabular-nums leading-tight">
                 {totalAmount > 0 ? fmtPrice(totalAmount) : `Qty ${safeQty}`}
-              </div>
+              </span>
             </div>
-            <button
-              type="submit"
-              form="buy-now-order-form"
-              disabled={submitting}
-              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] active:scale-[0.99] disabled:opacity-60 transition-all whitespace-nowrap"
-            >
-              <MessageCircle className="h-5 w-5 shrink-0" />
-              <span>{submitting ? 'Preparing...' : 'ORDER NOW ON WHATSAPP'}</span>
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="submit"
+                form="buy-now-order-form"
+                disabled={submitting}
+                className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1D2B4F] px-3 text-xs sm:text-sm font-bold text-white hover:bg-[#15203B] active:scale-[0.99] disabled:opacity-60 transition-all whitespace-nowrap"
+              >
+                <ShoppingBag className="h-4 w-4 shrink-0" />
+                <span>{submitting && submittingMode === 'app' ? 'Placing...' : 'PLACE ORDER'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitOrder('whatsapp')}
+                className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#16A34A] px-3 text-xs sm:text-sm font-bold text-white hover:bg-[#15803D] active:scale-[0.99] disabled:opacity-60 transition-all whitespace-nowrap"
+              >
+                <MessageCircle className="h-4 w-4 shrink-0" />
+                <span>
+                  {submitting && submittingMode === 'whatsapp' ? 'Opening...' : 'WHATSAPP ORDER'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

@@ -4,14 +4,16 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
-  type Timestamp,
+  where,
 } from 'firebase/firestore';
 import {
   firebaseAuth,
@@ -26,13 +28,57 @@ import type {
   OrderPaymentStatus,
   OrderRecord,
   OrderStatus,
+  OrderTimelineEvent,
   PaymentMethodConfig,
+  PublicOrderTrackingRecord,
   SellerSettings,
 } from '../types/catalogue';
+import {
+  ALL_ORDER_STATUSES,
+  generateOrderCode,
+  isValidEmail,
+  normalizeEmailForHash,
+  normalizeMobileForHash,
+  sha256Hex,
+} from './orderTracking';
 
 const STORE_CONFIG_PATH = 'store/public_config';
 const ORDERS_COLLECTION = 'orders';
+const TRACKING_COLLECTION = 'order_tracking';
 const ID_SAFE_REGEX = /^[a-zA-Z0-9_-]+$/;
+
+function parseOrderStatus(raw: unknown): OrderStatus {
+  if (typeof raw === 'string' && (ALL_ORDER_STATUSES as string[]).includes(raw)) {
+    return raw as OrderStatus;
+  }
+  return 'pending_confirmation';
+}
+
+function parseTimeline(raw: unknown): OrderTimelineEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OrderTimelineEvent[] = [];
+  for (const item of raw.slice(-25)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const status = parseOrderStatus(obj.status);
+    const at = typeof obj.at === 'string' && obj.at.trim() ? obj.at : new Date().toISOString();
+    const ev: OrderTimelineEvent = { status, at };
+    if (typeof obj.note === 'string' && obj.note.trim()) ev.note = obj.note.trim().slice(0, 240);
+    out.push(ev);
+  }
+  return out;
+}
+
+function sanitizeTimelineForCloud(list: OrderTimelineEvent[]): Record<string, unknown>[] {
+  return list.slice(-25).map((ev) => {
+    const out: Record<string, unknown> = {
+      status: parseOrderStatus(ev.status),
+      at: clampStr(ev.at || new Date().toISOString(), 40),
+    };
+    if (ev.note?.trim()) out.note = clampStr(ev.note, 240);
+    return out;
+  });
+}
 
 function sanitizeId(raw: string): string {
   const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
@@ -217,6 +263,7 @@ export async function pushPublicStoreConfig(
 
 export interface SubmitCloudOrderInput {
   id?: string;
+  orderCode?: string;
   variantId?: string;
   mainDesignId?: string;
   designNumber: string;
@@ -231,6 +278,7 @@ export interface SubmitCloudOrderInput {
   customerName: string;
   mobileNumber: string;
   whatsappNumber?: string;
+  customerEmail?: string;
   deliveryAddress: string;
   houseFlatNumber?: string;
   areaLocality?: string;
@@ -248,17 +296,36 @@ export interface SubmitCloudOrderInput {
   messageText: string;
 }
 
-/** Public create-only write so any customer's order lands immediately in Admin's Cloud Order History. */
-export async function submitCloudOrder(input: SubmitCloudOrderInput): Promise<string> {
+/** Public create-only write: saves private order to /orders and privacy-safe SHA-256 tracker to /order_tracking. */
+export async function submitCloudOrder(input: SubmitCloudOrderInput): Promise<{
+  orderId: string;
+  orderCode: string;
+}> {
   const orderId = sanitizeId(input.id || `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const orderCode = clampStr(input.orderCode || generateOrderCode(), 32);
   const paymentMode: OrderPaymentMode = input.paymentMode === 'online' ? 'online' : 'cod';
   const paymentStatus: OrderPaymentStatus =
     paymentMode === 'online' ? 'awaiting_verification' : 'cod_pending';
 
   const pinClean = input.pinCode.replace(/\D/g, '').slice(0, 6);
   const mobileClean = clampStr(input.mobileNumber, 20);
+  const emailClean = input.customerEmail?.trim().toLowerCase();
+  const validEmail = emailClean && isValidEmail(emailClean) ? clampStr(emailClean, 160) : undefined;
+  const currency = sanitizeCurrency(input.currency);
+  const nowIso = new Date().toISOString();
+  const initialTimeline: OrderTimelineEvent[] = [
+    {
+      status: 'pending_confirmation',
+      note:
+        paymentMode === 'online'
+          ? 'Order placed with online payment details submitted.'
+          : 'Order placed (Cash on Delivery).',
+      at: nowIso,
+    },
+  ];
 
   const payload: Record<string, unknown> = {
+    orderCode,
     designNumber: clampStr(input.designNumber || input.shareCode || 'N/A', 80),
     productName: clampStr(input.productName || input.designNumber || 'Garment', 160),
     color: clampStr(input.color || 'Standard', 80),
@@ -266,7 +333,7 @@ export async function submitCloudOrder(input: SubmitCloudOrderInput): Promise<st
     quantity: Math.max(1, Math.min(999, Math.floor(Number(input.quantity) || 1))),
     unitPrice: Math.max(0, Math.min(10000000, Number(input.unitPrice) || 0)),
     totalAmount: Math.max(0, Math.min(100000000, Number(input.totalAmount) || 0)),
-    currency: sanitizeCurrency(input.currency),
+    currency,
     customerName: clampStr(input.customerName, 120),
     mobileNumber: mobileClean,
     deliveryAddress: clampStr(input.deliveryAddress, 400),
@@ -277,6 +344,7 @@ export async function submitCloudOrder(input: SubmitCloudOrderInput): Promise<st
     paymentStatus,
     messageText: clampStr(input.messageText, 2500),
     status: 'pending_confirmation',
+    timeline: sanitizeTimelineForCloud(initialTimeline),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -285,6 +353,7 @@ export async function submitCloudOrder(input: SubmitCloudOrderInput): Promise<st
   if (input.mainDesignId?.trim()) payload.mainDesignId = clampStr(input.mainDesignId, 128);
   if (input.shareCode?.trim()) payload.shareCode = clampStr(input.shareCode, 40);
   if (input.whatsappNumber?.trim()) payload.whatsappNumber = clampStr(input.whatsappNumber, 20);
+  if (validEmail) payload.customerEmail = validEmail;
   if (input.houseFlatNumber?.trim()) payload.houseFlatNumber = clampStr(input.houseFlatNumber, 120);
   if (input.areaLocality?.trim()) payload.areaLocality = clampStr(input.areaLocality, 160);
   if (input.sellerWhatsappNumber?.trim()) {
@@ -313,10 +382,43 @@ export async function submitCloudOrder(input: SubmitCloudOrderInput): Promise<st
 
   try {
     await setDoc(doc(firestoreDb, ORDERS_COLLECTION, orderId), payload);
-    return orderId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `${ORDERS_COLLECTION}/${orderId}`);
   }
+
+  // Create companion privacy-safe tracking document (zero raw PII — hashed mobile/email only)
+  try {
+    const mobileNorm = normalizeMobileForHash(mobileClean);
+    const mobileHash = await sha256Hex(mobileNorm);
+    const trackingPayload: Record<string, unknown> = {
+      orderCode,
+      mobileHash,
+      designNumber: payload.designNumber,
+      productName: payload.productName,
+      color: payload.color,
+      size: payload.size,
+      quantity: payload.quantity,
+      totalAmount: payload.totalAmount,
+      currency,
+      city: payload.city,
+      state: payload.state,
+      paymentMode,
+      paymentStatus,
+      status: 'pending_confirmation',
+      timeline: sanitizeTimelineForCloud(initialTimeline),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (input.shareCode?.trim()) trackingPayload.shareCode = clampStr(input.shareCode, 40);
+    if (validEmail) {
+      trackingPayload.emailHash = await sha256Hex(normalizeEmailForHash(validEmail));
+    }
+    await setDoc(doc(firestoreDb, TRACKING_COLLECTION, orderId), trackingPayload);
+  } catch {
+    // Non-fatal: order is already saved in /orders; Admin can also sync tracking later
+  }
+
+  return { orderId, orderCode };
 }
 
 export function subscribeCloudOrders(
@@ -338,6 +440,7 @@ export function subscribeCloudOrders(
         const d = snap.data() as Record<string, unknown>;
         return {
           id: snap.id,
+          orderCode: typeof d.orderCode === 'string' && d.orderCode.trim() ? d.orderCode : undefined,
           variantId: typeof d.variantId === 'string' ? d.variantId : '',
           mainDesignId: typeof d.mainDesignId === 'string' ? d.mainDesignId : '',
           designNumber: typeof d.designNumber === 'string' ? d.designNumber : '',
@@ -348,6 +451,7 @@ export function subscribeCloudOrders(
           quantity: typeof d.quantity === 'number' ? d.quantity : 1,
           unitPrice: typeof d.unitPrice === 'number' ? d.unitPrice : 0,
           totalAmount: typeof d.totalAmount === 'number' ? d.totalAmount : 0,
+          currency: typeof d.currency === 'string' ? d.currency : 'INR',
           customerName: typeof d.customerName === 'string' ? d.customerName : '',
           mobileNumber: typeof d.mobileNumber === 'string' ? d.mobileNumber : '',
           whatsappNumber:
@@ -356,6 +460,10 @@ export function subscribeCloudOrders(
               : typeof d.mobileNumber === 'string'
                 ? d.mobileNumber
                 : '',
+          customerEmail:
+            typeof d.customerEmail === 'string' && d.customerEmail.trim()
+              ? d.customerEmail
+              : undefined,
           deliveryAddress: typeof d.deliveryAddress === 'string' ? d.deliveryAddress : '',
           houseFlatNumber: typeof d.houseFlatNumber === 'string' ? d.houseFlatNumber : '',
           areaLocality: typeof d.areaLocality === 'string' ? d.areaLocality : '',
@@ -384,12 +492,14 @@ export function subscribeCloudOrders(
                 ? 'awaiting_verification'
                 : 'cod_pending',
           messageText: typeof d.messageText === 'string' ? d.messageText : '',
-          status:
-            d.status === 'confirmed'
-              ? 'confirmed'
-              : d.status === 'cancelled'
-                ? 'cancelled'
-                : 'pending_confirmation',
+          status: parseOrderStatus(d.status),
+          courierName: typeof d.courierName === 'string' ? d.courierName : undefined,
+          trackingNumber: typeof d.trackingNumber === 'string' ? d.trackingNumber : undefined,
+          estimatedDelivery:
+            typeof d.estimatedDelivery === 'string' ? d.estimatedDelivery : undefined,
+          statusNote: typeof d.statusNote === 'string' ? d.statusNote : undefined,
+          returnReason: typeof d.returnReason === 'string' ? d.returnReason : undefined,
+          timeline: parseTimeline(d.timeline),
           createdAt: timestampToIso(d.createdAt),
           updatedAt: timestampToIso(d.updatedAt),
         };
@@ -407,6 +517,134 @@ export function subscribeCloudOrders(
   );
 }
 
+export interface OrderProcessUpdateInput {
+  status?: OrderStatus;
+  paymentStatus?: OrderPaymentStatus;
+  courierName?: string;
+  trackingNumber?: string;
+  estimatedDelivery?: string;
+  statusNote?: string;
+  returnReason?: string;
+}
+
+/** Builds and writes the privacy-safe /order_tracking/{orderId} document (owner-only upsert). */
+async function upsertTrackingDocForOrder(
+  order: OrderRecord,
+  overrideStatus: OrderStatus,
+  overridePaymentStatus: OrderPaymentStatus,
+  orderCode: string,
+  timeline: OrderTimelineEvent[],
+  patch?: OrderProcessUpdateInput,
+): Promise<void> {
+  const mobileNorm = normalizeMobileForHash(order.mobileNumber);
+  if (!mobileNorm) return;
+  const mobileHash = await sha256Hex(mobileNorm);
+
+  let createdTs: Timestamp;
+  try {
+    const d = new Date(order.createdAt);
+    createdTs = Number.isNaN(d.getTime()) ? Timestamp.now() : Timestamp.fromDate(d);
+  } catch {
+    createdTs = Timestamp.now();
+  }
+
+  const trackingPayload: Record<string, unknown> = {
+    orderCode: clampStr(orderCode, 32),
+    mobileHash,
+    designNumber: clampStr(order.designNumber || order.shareCode || 'N/A', 80),
+    productName: clampStr(order.productName || order.designNumber || 'Garment', 160),
+    color: clampStr(order.color || 'Standard', 80),
+    size: clampStr(order.size || 'Free Size', 40),
+    quantity: Math.max(1, Math.min(999, Math.floor(Number(order.quantity) || 1))),
+    totalAmount: Math.max(0, Math.min(100000000, Number(order.totalAmount) || 0)),
+    currency: sanitizeCurrency(order.currency),
+    city: clampStr(order.city || '', 100),
+    state: clampStr(order.state || '', 100),
+    paymentMode: order.paymentMode === 'online' ? 'online' : 'cod',
+    paymentStatus: overridePaymentStatus,
+    status: overrideStatus,
+    timeline: sanitizeTimelineForCloud(timeline),
+    createdAt: createdTs,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (order.shareCode?.trim()) trackingPayload.shareCode = clampStr(order.shareCode, 40);
+  if (order.customerEmail && isValidEmail(order.customerEmail)) {
+    trackingPayload.emailHash = await sha256Hex(normalizeEmailForHash(order.customerEmail));
+  }
+  const courier = patch?.courierName ?? order.courierName;
+  const trackNo = patch?.trackingNumber ?? order.trackingNumber;
+  const eta = patch?.estimatedDelivery ?? order.estimatedDelivery;
+  const note = patch?.statusNote ?? order.statusNote;
+  const retReason = patch?.returnReason ?? order.returnReason;
+  if (courier?.trim()) trackingPayload.courierName = clampStr(courier, 80);
+  if (trackNo?.trim()) trackingPayload.trackingNumber = clampStr(trackNo, 80);
+  if (eta?.trim()) trackingPayload.estimatedDelivery = clampStr(eta, 30);
+  if (note?.trim()) trackingPayload.statusNote = clampStr(note, 300);
+  if (retReason?.trim()) trackingPayload.returnReason = clampStr(retReason, 300);
+
+  await setDoc(doc(firestoreDb, TRACKING_COLLECTION, sanitizeId(order.id)), trackingPayload);
+}
+
+/** Owner action: updates order delivery/return processing details in BOTH /orders and /order_tracking. */
+export async function updateCloudOrderProcess(
+  order: OrderRecord,
+  patch: OrderProcessUpdateInput,
+): Promise<{ orderCode: string; timeline: OrderTimelineEvent[] }> {
+  if (!isOwnerCloudUser(firebaseAuth.currentUser)) {
+    throw new Error('Connect owner Google account to update cloud orders.');
+  }
+  const nextStatus = patch.status ?? order.status;
+  const nextPaymentStatus: OrderPaymentStatus =
+    patch.paymentStatus ??
+    order.paymentStatus ??
+    (order.paymentMode === 'online' ? 'awaiting_verification' : 'cod_pending');
+  const orderCode = order.orderCode?.trim() || generateOrderCode();
+  const baseTimeline = Array.isArray(order.timeline) && order.timeline.length > 0
+    ? [...order.timeline]
+    : [{ status: order.status, at: order.createdAt }];
+
+  const last = baseTimeline[baseTimeline.length - 1];
+  const noteClean = patch.statusNote?.trim() || patch.returnReason?.trim() || undefined;
+  const shouldAppend = !last || last.status !== nextStatus || (noteClean && noteClean !== last.note);
+  const timeline = shouldAppend
+    ? [...baseTimeline, { status: nextStatus, note: noteClean, at: new Date().toISOString() }].slice(-25)
+    : baseTimeline;
+
+  const orderUpdatePayload: Record<string, unknown> = {
+    orderCode,
+    status: nextStatus,
+    paymentStatus: nextPaymentStatus,
+    timeline: sanitizeTimelineForCloud(timeline),
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.courierName !== undefined) orderUpdatePayload.courierName = clampStr(patch.courierName, 80);
+  if (patch.trackingNumber !== undefined) {
+    orderUpdatePayload.trackingNumber = clampStr(patch.trackingNumber, 80);
+  }
+  if (patch.estimatedDelivery !== undefined) {
+    orderUpdatePayload.estimatedDelivery = clampStr(patch.estimatedDelivery, 30);
+  }
+  if (patch.statusNote !== undefined) orderUpdatePayload.statusNote = clampStr(patch.statusNote, 300);
+  if (patch.returnReason !== undefined) {
+    orderUpdatePayload.returnReason = clampStr(patch.returnReason, 300);
+  }
+
+  try {
+    await updateDoc(doc(firestoreDb, ORDERS_COLLECTION, sanitizeId(order.id)), orderUpdatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${ORDERS_COLLECTION}/${order.id}`);
+  }
+
+  try {
+    await upsertTrackingDocForOrder(order, nextStatus, nextPaymentStatus, orderCode, timeline, patch);
+  } catch {
+    // Non-fatal warning
+  }
+
+  return { orderCode, timeline };
+}
+
 export async function updateCloudOrderStatus(
   orderId: string,
   patch: { status?: OrderStatus; paymentStatus?: OrderPaymentStatus },
@@ -416,7 +654,7 @@ export async function updateCloudOrderStatus(
   if (patch.status) payload.status = patch.status;
   if (patch.paymentStatus) payload.paymentStatus = patch.paymentStatus;
   try {
-    await updateDoc(doc(firestoreDb, ORDERS_COLLECTION, orderId), payload);
+    await updateDoc(doc(firestoreDb, ORDERS_COLLECTION, sanitizeId(orderId)), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${ORDERS_COLLECTION}/${orderId}`);
   }
@@ -424,9 +662,108 @@ export async function updateCloudOrderStatus(
 
 export async function deleteCloudOrder(orderId: string): Promise<void> {
   if (!isOwnerCloudUser(firebaseAuth.currentUser)) return;
+  const oid = sanitizeId(orderId);
   try {
-    await deleteDoc(doc(firestoreDb, ORDERS_COLLECTION, orderId));
+    await deleteDoc(doc(firestoreDb, ORDERS_COLLECTION, oid));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `${ORDERS_COLLECTION}/${orderId}`);
+    handleFirestoreError(error, OperationType.DELETE, `${ORDERS_COLLECTION}/${oid}`);
   }
+  await deleteDoc(doc(firestoreDb, TRACKING_COLLECTION, oid)).catch(() => {});
+}
+
+/** Owner helper: publishes privacy-safe tracking records for older existing orders. */
+export async function syncAllOrdersToTracking(orders: OrderRecord[]): Promise<number> {
+  if (!isOwnerCloudUser(firebaseAuth.currentUser)) {
+    throw new Error('Connect owner Google account first.');
+  }
+  let synced = 0;
+  for (const order of orders) {
+    const orderCode = order.orderCode?.trim() || generateOrderCode();
+    const paymentStatus: OrderPaymentStatus =
+      order.paymentStatus ??
+      (order.paymentMode === 'online' ? 'awaiting_verification' : 'cod_pending');
+    const timeline =
+      Array.isArray(order.timeline) && order.timeline.length > 0
+        ? order.timeline
+        : [{ status: order.status, at: order.createdAt }];
+    try {
+      await upsertTrackingDocForOrder(order, order.status, paymentStatus, orderCode, timeline);
+      synced += 1;
+    } catch {
+      // Skip invalid legacy records gracefully
+    }
+  }
+  return synced;
+}
+
+/** Public zero-login lookup: tracks orders by Mobile Number, Email Address, or Order ID (ORD-XXXXXX). */
+export async function trackOrdersByLookup(
+  rawInput: string,
+): Promise<PublicOrderTrackingRecord[]> {
+  const input = rawInput.trim();
+  if (!input) return [];
+
+  let field: 'mobileHash' | 'emailHash' | 'orderCode';
+  let value: string;
+
+  if (/^ord-[a-z0-9-]+$/i.test(input)) {
+    field = 'orderCode';
+    value = input.toUpperCase();
+  } else if (input.includes('@')) {
+    if (!isValidEmail(input)) {
+      throw new Error('Enter a valid email address.');
+    }
+    field = 'emailHash';
+    value = await sha256Hex(normalizeEmailForHash(input));
+  } else {
+    const mobileNorm = normalizeMobileForHash(input);
+    if (mobileNorm.length < 10) {
+      throw new Error('Enter a valid 10-digit mobile number, email, or Order ID (e.g. ORD-123456).');
+    }
+    field = 'mobileHash';
+    value = await sha256Hex(mobileNorm);
+  }
+
+  const q = query(
+    collection(firestoreDb, TRACKING_COLLECTION),
+    where(field, '==', value),
+    limit(20),
+  );
+  const snap = await getDocs(q);
+  const list: PublicOrderTrackingRecord[] = snap.docs.map((docSnap) => {
+    const d = docSnap.data() as Record<string, unknown>;
+    return {
+      id: docSnap.id,
+      orderCode: typeof d.orderCode === 'string' ? d.orderCode : docSnap.id.slice(0, 8).toUpperCase(),
+      designNumber: typeof d.designNumber === 'string' ? d.designNumber : '',
+      shareCode: typeof d.shareCode === 'string' ? d.shareCode : undefined,
+      productName: typeof d.productName === 'string' ? d.productName : '',
+      color: typeof d.color === 'string' ? d.color : '',
+      size: typeof d.size === 'string' ? d.size : '',
+      quantity: typeof d.quantity === 'number' ? d.quantity : 1,
+      totalAmount: typeof d.totalAmount === 'number' ? d.totalAmount : 0,
+      currency: sanitizeCurrency(typeof d.currency === 'string' ? d.currency : 'INR'),
+      city: typeof d.city === 'string' ? d.city : '',
+      state: typeof d.state === 'string' ? d.state : '',
+      paymentMode: d.paymentMode === 'online' ? 'online' : 'cod',
+      paymentStatus:
+        d.paymentStatus === 'verified'
+          ? 'verified'
+          : d.paymentStatus === 'awaiting_verification'
+            ? 'awaiting_verification'
+            : 'cod_pending',
+      status: parseOrderStatus(d.status),
+      courierName: typeof d.courierName === 'string' ? d.courierName : undefined,
+      trackingNumber: typeof d.trackingNumber === 'string' ? d.trackingNumber : undefined,
+      estimatedDelivery:
+        typeof d.estimatedDelivery === 'string' ? d.estimatedDelivery : undefined,
+      statusNote: typeof d.statusNote === 'string' ? d.statusNote : undefined,
+      returnReason: typeof d.returnReason === 'string' ? d.returnReason : undefined,
+      timeline: parseTimeline(d.timeline),
+      createdAt: timestampToIso(d.createdAt),
+      updatedAt: timestampToIso(d.updatedAt),
+    };
+  });
+
+  return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

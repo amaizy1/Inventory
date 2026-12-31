@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -19,10 +19,16 @@ import {
   deleteCloudMainDesign,
   syncSingleMainDesignToCloud,
 } from '../utils/catalogueCloudSync';
-import type { GarmentDetails, LanguageMode, MainDesignWithDetails } from '../types/catalogue';
+import type {
+  GarmentDetails,
+  LanguageMode,
+  MainDesignWithDetails,
+  VariantWithDetails,
+} from '../types/catalogue';
 import { t } from '../utils/i18n';
 import type { CategoryDefinition } from '../utils/categories';
 import { formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
+import { getSuggestedVariantsForMainDesign } from '../utils/recommendations';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -31,9 +37,11 @@ import {
   ProductDetailsEditor,
   ProductDetailsView,
 } from './ProductDetailsSection';
+import { SuggestedProductsSection } from './SuggestedProductsSection';
 
 interface MainDesignDetailSheetProps {
   group: MainDesignWithDetails | null;
+  allVariants?: VariantWithDetails[];
   categories?: CategoryDefinition[];
   lang: LanguageMode;
   isLoggedIn?: boolean;
@@ -47,6 +55,7 @@ interface MainDesignDetailSheetProps {
 
 export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   group,
+  allVariants = [],
   categories = [],
   lang,
   isLoggedIn = false,
@@ -87,6 +96,11 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
       document.body.style.overflow = prevOverflow;
     };
   }, [Boolean(group)]);
+
+  const suggestedVariants = useMemo(() => {
+    if (!group || allVariants.length < 2) return [];
+    return getSuggestedVariantsForMainDesign(group, allVariants, 6);
+  }, [group, allVariants]);
 
   if (!group) return null;
 
@@ -492,6 +506,24 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
               </>
             )}
           </div>
+
+          {suggestedVariants.length > 0 ? (
+            <div className="pt-3">
+              <SuggestedProductsSection
+                title={lang === 'hi' ? 'आपको ये भी पसंद आ सकते हैं' : 'You May Also Like'}
+                subtitle={
+                  lang === 'hi'
+                    ? 'दूसरी मिलती-जुलती डिज़ाइन देखें'
+                    : 'Explore more matching designs from our store'
+                }
+                variants={suggestedVariants}
+                onOpenVariant={onOpenVariant}
+                onBuyNow={onBuyNow}
+                onShareProduct={onShareProduct}
+                layout="compact-grid"
+              />
+            </div>
+          ) : null}
         </div>
       </div>
 

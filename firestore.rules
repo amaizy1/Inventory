@@ -38,6 +38,22 @@ service cloud.firestore {
       return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
     }
 
+    function isValidOrderStatus(status) {
+      return status in [
+        'pending_confirmation',
+        'confirmed',
+        'processing',
+        'shipped',
+        'out_for_delivery',
+        'delivered',
+        'cancelled',
+        'return_requested',
+        'return_approved',
+        'returned',
+        'refunded'
+      ];
+    }
+
     // ---- Validation Blueprints ----
     function isValidPaymentMethodItem(item) {
       return item is map
@@ -171,15 +187,18 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'variantId', 'mainDesignId', 'designNumber', 'shareCode',
+          'orderCode', 'variantId', 'mainDesignId', 'designNumber', 'shareCode',
           'productName', 'color', 'size', 'quantity', 'unitPrice', 'totalAmount', 'currency',
-          'customerName', 'mobileNumber', 'whatsappNumber',
+          'customerName', 'mobileNumber', 'whatsappNumber', 'customerEmail',
           'deliveryAddress', 'houseFlatNumber', 'areaLocality',
           'city', 'state', 'pinCode', 'sellerWhatsappNumber',
           'paymentMode', 'paymentMethodType', 'paymentMethodLabel',
           'transactionId', 'payerName', 'paidAmount', 'paymentDate', 'paymentStatus',
-          'messageText', 'status', 'createdAt', 'updatedAt'
+          'messageText', 'status',
+          'courierName', 'trackingNumber', 'estimatedDelivery', 'statusNote', 'returnReason', 'timeline',
+          'createdAt', 'updatedAt'
         ])
+        && isOptionalString(data, 'orderCode', 32)
         && isOptionalString(data, 'variantId', 128)
         && isOptionalString(data, 'mainDesignId', 128)
         && data.designNumber is string && data.designNumber.size() >= 1 && data.designNumber.size() <= 80
@@ -194,6 +213,7 @@ service cloud.firestore {
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
         && data.mobileNumber is string && data.mobileNumber.size() >= 10 && data.mobileNumber.size() <= 20
         && isOptionalString(data, 'whatsappNumber', 20)
+        && isOptionalString(data, 'customerEmail', 160)
         && data.deliveryAddress is string && data.deliveryAddress.size() >= 1 && data.deliveryAddress.size() <= 400
         && isOptionalString(data, 'houseFlatNumber', 120)
         && isOptionalString(data, 'areaLocality', 160)
@@ -210,7 +230,13 @@ service cloud.firestore {
         && isOptionalString(data, 'paymentDate', 20)
         && data.paymentStatus in ['cod_pending', 'awaiting_verification', 'verified']
         && data.messageText is string && data.messageText.size() >= 1 && data.messageText.size() <= 2500
-        && data.status in ['pending_confirmation', 'confirmed', 'cancelled']
+        && isValidOrderStatus(data.status)
+        && isOptionalString(data, 'courierName', 80)
+        && isOptionalString(data, 'trackingNumber', 80)
+        && isOptionalString(data, 'estimatedDelivery', 30)
+        && isOptionalString(data, 'statusNote', 300)
+        && isOptionalString(data, 'returnReason', 300)
+        && (!('timeline' in data) || (data.timeline is list && data.timeline.size() <= 25))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -233,9 +259,114 @@ service cloud.firestore {
         );
     }
 
+    function isValidOrderTrackingBase(data) {
+      return data.keys().hasAll([
+          'orderCode', 'mobileHash', 'designNumber', 'productName',
+          'color', 'size', 'quantity', 'totalAmount', 'currency',
+          'city', 'state', 'paymentMode', 'paymentStatus',
+          'status', 'timeline', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderCode', 'mobileHash', 'emailHash',
+          'designNumber', 'shareCode', 'productName',
+          'color', 'size', 'quantity', 'totalAmount', 'currency',
+          'city', 'state', 'paymentMode', 'paymentStatus',
+          'status', 'courierName', 'trackingNumber', 'estimatedDelivery',
+          'statusNote', 'returnReason', 'timeline', 'createdAt', 'updatedAt'
+        ])
+        && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 32
+        && data.mobileHash is string && data.mobileHash.matches('^[a-f0-9]{64}$')
+        && (!('emailHash' in data) || (data.emailHash is string && data.emailHash.matches('^[a-f0-9]{64}$')))
+        && data.designNumber is string && data.designNumber.size() >= 1 && data.designNumber.size() <= 80
+        && isOptionalString(data, 'shareCode', 40)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
+        && data.color is string && data.color.size() <= 80
+        && data.size is string && data.size.size() <= 40
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 999
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000
+        && data.currency is string && data.currency.matches('^[A-Z]{3,6}$')
+        && data.city is string && data.city.size() <= 100
+        && data.state is string && data.state.size() <= 100
+        && data.paymentMode in ['cod', 'online']
+        && data.paymentStatus in ['cod_pending', 'awaiting_verification', 'verified']
+        && isValidOrderStatus(data.status)
+        && isOptionalString(data, 'courierName', 80)
+        && isOptionalString(data, 'trackingNumber', 80)
+        && isOptionalString(data, 'estimatedDelivery', 30)
+        && isOptionalString(data, 'statusNote', 300)
+        && isOptionalString(data, 'returnReason', 300)
+        && data.timeline is list && data.timeline.size() <= 25
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInquiryTopic(topic) {
+      return topic in [
+        'product', 'size_fit', 'price_bulk', 'delivery', 'return_exchange', 'payment', 'other'
+      ];
+    }
+
+    function isValidInquiryStatus(status) {
+      return status in ['open', 'answered', 'closed'];
+    }
+
+    function isValidInquiryBase(data) {
+      return data.keys().hasAll([
+          'ticketCode', 'customerName', 'mobileNumber', 'topic',
+          'question', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketCode', 'customerName', 'mobileNumber', 'customerEmail',
+          'topic', 'referenceCode', 'question', 'status',
+          'sellerReply', 'repliedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ticketCode is string && data.ticketCode.size() >= 4 && data.ticketCode.size() <= 24
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.mobileNumber is string && data.mobileNumber.size() >= 10 && data.mobileNumber.size() <= 20
+        && isOptionalString(data, 'customerEmail', 160)
+        && isValidInquiryTopic(data.topic)
+        && isOptionalString(data, 'referenceCode', 60)
+        && data.question is string && data.question.size() >= 5 && data.question.size() <= 1000
+        && isValidInquiryStatus(data.status)
+        && isOptionalString(data, 'sellerReply', 1200)
+        && (!('repliedAt' in data) || data.repliedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNewInquiry(data) {
+      return isValidInquiryBase(data)
+        && data.status == 'open'
+        && !('sellerReply' in data)
+        && !('repliedAt' in data)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidInquiryTrackingBase(data) {
+      return data.keys().hasAll([
+          'ticketCode', 'mobileHash', 'topic', 'question',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketCode', 'mobileHash', 'emailHash', 'topic',
+          'referenceCode', 'question', 'status',
+          'sellerReply', 'repliedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ticketCode is string && data.ticketCode.size() >= 4 && data.ticketCode.size() <= 24
+        && data.mobileHash is string && data.mobileHash.matches('^[a-f0-9]{64}$')
+        && (!('emailHash' in data) || (data.emailHash is string && data.emailHash.matches('^[a-f0-9]{64}$')))
+        && isValidInquiryTopic(data.topic)
+        && isOptionalString(data, 'referenceCode', 60)
+        && data.question is string && data.question.size() >= 5 && data.question.size() <= 1000
+        && isValidInquiryStatus(data.status)
+        && isOptionalString(data, 'sellerReply', 1200)
+        && (!('repliedAt' in data) || data.repliedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Store Public Config (/store/public_config) ----
-    // Public get-only so customers opening any page/order link receive live UPI/Bank details & categories.
-    // Only the verified store owner may write or update it.
     match /store/public_config {
       allow get: if true;
       allow list: if false;
@@ -255,9 +386,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // ---- Public Storefront Catalogue (/catalogue_designs, /catalogue_variants, /catalogue_photos) ----
-    // Customers can browse products and photos online without logging in.
-    // Only the verified store owner may create, edit, or delete catalogue records.
+    // ---- Public Storefront Catalogue ----
     match /catalogue_designs/{designId} {
       allow get: if isValidId(designId);
       allow list: if true;
@@ -288,9 +417,7 @@ service cloud.firestore {
       allow delete: if isValidId(photoId) && isAdmin();
     }
 
-    // ---- Customer Orders (/orders/{orderId}) ----
-    // PII isolated: public create-only with strict schema/status/timestamp checks.
-    // Read, list, update, and delete strictly restricted to verified store owner.
+    // ---- Customer Orders (/orders/{orderId}) — Strict PII Isolation ----
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && isAdmin();
       allow list: if isAdmin();
@@ -301,9 +428,74 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'paymentStatus', 'updatedAt'
+          'status', 'paymentStatus', 'orderCode',
+          'courierName', 'trackingNumber', 'estimatedDelivery',
+          'statusNote', 'returnReason', 'timeline', 'updatedAt'
         ]);
       allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // ---- Privacy-Safe Customer Order Tracking (/order_tracking/{orderId}) ----
+    // Zero raw PII (no name, phone, email, address, or UTR). Lookup via SHA-256 mobileHash/emailHash or orderCode.
+    match /order_tracking/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 25);
+      allow create: if isValidId(orderId)
+        && isValidOrderTrackingBase(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().status == 'pending_confirmation'
+            && incoming().createdAt == request.time
+            && incoming().paymentStatus in ['cod_pending', 'awaiting_verification']
+          )
+        );
+      allow update: if isValidId(orderId)
+        && isAdmin()
+        && isValidOrderTrackingBase(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // ---- Customer Inquiries (/inquiries/{inquiryId}) — Strict PII Isolation ----
+    match /inquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(inquiryId) && isValidNewInquiry(incoming());
+      allow update: if isValidId(inquiryId)
+        && isValidInquiryBase(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'sellerReply', 'repliedAt', 'updatedAt'
+        ]);
+      allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // ---- Privacy-Safe Customer Inquiry Answer Tracking (/inquiry_tracking/{inquiryId}) ----
+    // Zero raw PII (no name, phone, or email). Lookup via SHA-256 mobileHash/emailHash or ticketCode.
+    match /inquiry_tracking/{inquiryId} {
+      allow get: if isValidId(inquiryId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 25);
+      allow create: if isValidId(inquiryId)
+        && isValidInquiryTrackingBase(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().status == 'open'
+            && !('sellerReply' in incoming())
+            && !('repliedAt' in incoming())
+            && incoming().createdAt == request.time
+          )
+        );
+      allow update: if isValidId(inquiryId)
+        && isAdmin()
+        && isValidInquiryTrackingBase(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(inquiryId) && isAdmin();
     }
   }
 }

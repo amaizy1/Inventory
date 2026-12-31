@@ -1,5 +1,5 @@
-import React from 'react';
-import { ChevronRight, Plus, Palette, FolderPlus } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { ChevronRight, Plus, Palette, FolderPlus, Truck, HelpCircle } from 'lucide-react';
 import type {
   LanguageMode,
   MainDesignWithDetails,
@@ -7,9 +7,11 @@ import type {
 } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import { formatBytes } from '../utils/imageUtils';
+import { getHomeSuggestedVariants } from '../utils/recommendations';
 import { ColorDot } from '../components/ColorDot';
 import { MainDesignCard } from '../components/MainDesignCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { SuggestedProductsSection } from '../components/SuggestedProductsSection';
 import { VariantCard } from '../components/VariantCard';
 
 interface HomeViewProps {
@@ -27,6 +29,8 @@ interface HomeViewProps {
   onOpenMainDesign: (mainDesignId: string) => void;
   onBuyNow?: (variantId: string) => void;
   onShareProduct?: (variantId: string) => void;
+  onTrackOrder?: () => void;
+  onAskSeller?: () => void;
   onFilterByColor: (colorName: string) => void;
   onViewAllDesigns: (mode: 'numbers' | 'grouped') => void;
 }
@@ -46,11 +50,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenMainDesign,
   onBuyNow,
   onShareProduct,
+  onTrackOrder,
+  onAskSeller,
   onFilterByColor,
   onViewAllDesigns,
 }) => {
   const recentVariants = allVariants.slice(0, 8);
   const recentGroups = mainGroups.slice(0, 4);
+  const suggestedVariants = useMemo(
+    () => (allVariants.length >= 2 ? getHomeSuggestedVariants(allVariants, 8) : []),
+    [allVariants],
+  );
   const headline = storeName?.trim() || t('appName', lang, true);
 
   return (
@@ -72,7 +82,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   : 'Browse live designs, pick color & size, and order via COD or Online Pay.'}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onTrackOrder ? (
+              <button
+                type="button"
+                onClick={onTrackOrder}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] px-3.5 text-xs font-semibold text-[#14161A] hover:border-[#1D2B4F] hover:text-[#1D2B4F] whitespace-nowrap transition-colors"
+              >
+                <Truck className="h-4 w-4 text-[#1D2B4F]" />
+                <span>{lang === 'hi' ? 'ऑर्डर ट्रैक करें' : 'Track Order'}</span>
+              </button>
+            ) : null}
+            {onAskSeller ? (
+              <button
+                type="button"
+                onClick={onAskSeller}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 text-xs font-semibold text-[#1D2B4F] hover:bg-[#E0E7FF] whitespace-nowrap transition-colors"
+              >
+                <HelpCircle className="h-4 w-4 text-[#1D2B4F]" />
+                <span>{lang === 'hi' ? 'सवाल पूछें' : 'Ask Seller'}</span>
+              </button>
+            ) : null}
             <PWAInstallButton variant="compact" label={t('installApp', lang, true)} />
           </div>
         </div>
@@ -178,6 +208,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 ))}
               </div>
             </section>
+          ) : null}
+
+          {/* Suggested For You (cross-category discovery) */}
+          {suggestedVariants.length > 0 ? (
+            <SuggestedProductsSection
+              title={lang === 'hi' ? 'आपके लिए खास सुझाव' : 'Suggested For You'}
+              subtitle={
+                lang === 'hi'
+                  ? 'अलग-अलग कैटेगरी के लोकप्रिय डिज़ाइन'
+                  : 'Curated picks across categories & colors'
+              }
+              variants={suggestedVariants}
+              onOpenVariant={onOpenVariant}
+              onBuyNow={onBuyNow}
+              onShareProduct={onShareProduct}
+              onViewAll={() => onViewAllDesigns('numbers')}
+              viewAllLabel={t('viewAll', lang, true)}
+            />
           ) : null}
 
           {/* Main Designs Grouped */}

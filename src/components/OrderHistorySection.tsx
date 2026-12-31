@@ -1,19 +1,35 @@
 import React, { useState } from 'react';
 import {
   CheckCircle2,
-  Clock,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Copy,
   CreditCard,
   MessageCircle,
   Package,
+  RefreshCw,
+  RotateCcw,
+  Save,
   Trash2,
+  Truck,
   XCircle,
 } from 'lucide-react';
-import { deleteOrderRecord, updateOrderRecord, updateOrderStatus } from '../db/catalogueDb';
-import { deleteCloudOrder, updateCloudOrderStatus } from '../utils/cloudSync';
+import { deleteOrderRecord, updateOrderRecord } from '../db/catalogueDb';
+import {
+  deleteCloudOrder,
+  syncAllOrdersToTracking,
+  updateCloudOrderProcess,
+} from '../utils/cloudSync';
 import type { OrderRecord, OrderStatus, VariantWithDetails } from '../types/catalogue';
-import { formatPrice, formatShortDate } from '../utils/imageUtils';
+import { formatCurrencyPrice, formatShortDate } from '../utils/imageUtils';
+import {
+  ALL_ORDER_STATUSES,
+  buildCustomerStatusWhatsAppMessage,
+  generateOrderCode,
+  isReturnStatus,
+  ORDER_STATUS_META,
+} from '../utils/orderTracking';
 import { buildWhatsAppOrderUrl } from '../utils/whatsapp';
 import { BlobImage } from './BlobImage';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -27,26 +43,15 @@ interface OrderHistorySectionProps {
   onNotify: (message: string) => void;
 }
 
-const STATUS_META: Record<
-  OrderStatus,
-  { label: string; className: string; icon: typeof Clock }
-> = {
-  pending_confirmation: {
-    label: 'Pending Confirmation',
-    className: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
-    icon: Clock,
-  },
-  confirmed: {
-    label: 'Confirmed',
-    className: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
-    icon: CheckCircle2,
-  },
-  cancelled: {
-    label: 'Cancelled',
-    className: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]',
-    icon: XCircle,
-  },
-};
+type FilterKey =
+  | 'all'
+  | 'pending_confirmation'
+  | 'confirmed'
+  | 'processing'
+  | 'shipped'
+  | 'delivered'
+  | 'returns'
+  | 'cancelled';
 
 export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
   orders,
@@ -57,50 +62,125 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
   onNotify,
 }) => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | OrderStatus>('all');
+  const [filter, setFilter] = useState<FilterKey>('all');
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [syncingTracking, setSyncingTracking] = useState(false);
 
-  const filtered =
-    filter === 'all' ? orders : orders.filter((o) => o.status === filter);
+  // Per-order draft fields for delivery/return management
+  const [draftStatus, setDraftStatus] = useState<OrderStatus>('pending_confirmation');
+  const [draftCourier, setDraftCourier] = useState('');
+  const [draftTrackingNo, setDraftTrackingNo] = useState('');
+  const [draftEta, setDraftEta] = useState('');
+  const [draftNote, setDraftNote] = useState('');
+  const [draftReturnReason, setDraftReturnReason] = useState('');
 
-  const handleCopy = (text: string) => {
+  const filtered = orders.filter((o) => {
+    if (filter === 'all') return true;
+    if (filter === 'returns') return isReturnStatus(o.status);
+    if (filter === 'shipped') return o.status === 'shipped' || o.status === 'out_for_delivery';
+    return o.status === filter;
+  });
+
+  const openManagePanel = (order: OrderRecord) => {
+    if (editingOrderId === order.id) {
+      setEditingOrderId(null);
+      return;
+    }
+    setEditingOrderId(order.id);
+    setDraftStatus(order.status);
+    setDraftCourier(order.courierName || '');
+    setDraftTrackingNo(order.trackingNumber || '');
+    setDraftEta(order.estimatedDelivery || '');
+    setDraftNote(order.statusNote || '');
+    setDraftReturnReason(order.returnReason || '');
+  };
+
+  const handleCopy = (text: string, label = 'Order message') => {
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(text).then(
-        () => onNotify('Order message copied.'),
+        () => onNotify(`${label} copied.`),
         () => onNotify('Could not copy message.'),
       );
     }
   };
 
-  const handleStatusChange = async (orderId: string, nextStatus: OrderStatus) => {
-    const isCloud = cloudOrderIds?.has(orderId);
+  const handleSaveProcessUpdate = async (order: OrderRecord) => {
+    setSavingId(order.id);
+    const isCloud = cloudOrderIds?.has(order.id);
     try {
-      if (isCloud) {
-        await updateCloudOrderStatus(orderId, { status: nextStatus });
+      const orderCode = order.orderCode?.trim() || generateOrderCode();
+      const baseTimeline =
+        Array.isArray(order.timeline) && order.timeline.length > 0
+          ? [...order.timeline]
+          : [{ status: order.status, at: order.createdAt }];
+      const noteClean = draftNote.trim() || draftReturnReason.trim() || undefined;
+      const last = baseTimeline[baseTimeline.length - 1];
+      const nextTimeline =
+        !last || last.status !== draftStatus || (noteClean && noteClean !== last.note)
+          ? [...baseTimeline, { status: draftStatus, note: noteClean, at: new Date().toISOString() }].slice(-25)
+          : baseTimeline;
+
+      if (isCloud && cloudConnected) {
+        await updateCloudOrderProcess(order, {
+          status: draftStatus,
+          courierName: draftCourier.trim(),
+          trackingNumber: draftTrackingNo.trim(),
+          estimatedDelivery: draftEta.trim(),
+          statusNote: draftNote.trim(),
+          returnReason: draftReturnReason.trim(),
+        });
       }
-      await updateOrderStatus(orderId, nextStatus).catch(() => {});
+
+      await updateOrderRecord(order.id, {
+        orderCode,
+        status: draftStatus,
+        courierName: draftCourier.trim() || undefined,
+        trackingNumber: draftTrackingNo.trim() || undefined,
+        estimatedDelivery: draftEta.trim() || undefined,
+        statusNote: draftNote.trim() || undefined,
+        returnReason: draftReturnReason.trim() || undefined,
+        timeline: nextTimeline,
+      }).catch(() => {});
+
+      setEditingOrderId(null);
       onNotify(
-        nextStatus === 'confirmed'
-          ? 'Order marked as Confirmed.'
-          : nextStatus === 'cancelled'
-            ? 'Order marked as Cancelled.'
-            : 'Order marked as Pending Confirmation.',
+        isCloud && cloudConnected
+          ? `Order updated (${ORDER_STATUS_META[draftStatus].label}) & synced live for customer tracking.`
+          : `Order updated locally (${ORDER_STATUS_META[draftStatus].label}).`,
       );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update order.');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleQuickStatus = async (order: OrderRecord, nextStatus: OrderStatus) => {
+    const isCloud = cloudOrderIds?.has(order.id);
+    try {
+      if (isCloud && cloudConnected) {
+        await updateCloudOrderProcess(order, { status: nextStatus });
+      }
+      await updateOrderRecord(order.id, { status: nextStatus }).catch(() => {});
+      onNotify(`Order marked as ${ORDER_STATUS_META[nextStatus].label}.`);
     } catch {
       onNotify('Unable to update order status.');
     }
   };
 
   const handleTogglePaymentVerified = async (order: OrderRecord) => {
-    const nextPaymentStatus = order.paymentStatus === 'verified' ? 'awaiting_verification' : 'verified';
+    const nextPaymentStatus =
+      order.paymentStatus === 'verified' ? 'awaiting_verification' : 'verified';
     const isCloud = cloudOrderIds?.has(order.id);
     try {
-      if (isCloud) {
-        await updateCloudOrderStatus(order.id, { paymentStatus: nextPaymentStatus });
+      if (isCloud && cloudConnected) {
+        await updateCloudOrderProcess(order, { paymentStatus: nextPaymentStatus });
       }
       await updateOrderRecord(order.id, { paymentStatus: nextPaymentStatus }).catch(() => {});
       onNotify(
         nextPaymentStatus === 'verified'
-          ? 'Payment marked as Verified.'
+          ? 'Payment marked as Verified & updated on customer tracker.'
           : 'Payment marked as Awaiting Verification.',
       );
     } catch {
@@ -114,7 +194,7 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
     setConfirmDeleteId(null);
     const isCloud = cloudOrderIds?.has(targetId);
     try {
-      if (isCloud) {
+      if (isCloud && cloudConnected) {
         await deleteCloudOrder(targetId);
       }
       await deleteOrderRecord(targetId).catch(() => {});
@@ -124,20 +204,43 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
     }
   };
 
+  const handleSyncTrackingForOldOrders = async () => {
+    setSyncingTracking(true);
+    try {
+      const count = await syncAllOrdersToTracking(orders);
+      onNotify(`Synced ${count} order(s) to live Customer Tracking.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to sync tracking.');
+    } finally {
+      setSyncingTracking(false);
+    }
+  };
+
   return (
     <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-3.5">
-      <div className="flex items-center justify-between gap-2">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
           <h2 className="text-sm font-bold text-[#14161A] flex items-center gap-2">
             <Package className="h-4 w-4 text-[#1D2B4F]" />
-            <span>Order History ({orders.length})</span>
+            <span>Order Management ({orders.length})</span>
           </h2>
           <p className="mt-0.5 text-xs text-[#7F8594]">
             {cloudConnected
-              ? 'Live cloud orders from customers + local device orders.'
-              : 'Connect Cloud Sync above to see orders from customers’ phones automatically.'}
+              ? 'Manage delivery, courier tracking, returns & refunds. Customers see updates live.'
+              : 'Connect Online Store Sync above to manage live customer orders & tracking.'}
           </p>
         </div>
+        {cloudConnected && orders.length > 0 ? (
+          <button
+            type="button"
+            disabled={syncingTracking}
+            onClick={() => void handleSyncTrackingForOldOrders()}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] px-2.5 text-[11px] font-semibold text-[#1D2B4F] hover:bg-[#EEF2FF] disabled:opacity-50 shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingTracking ? 'animate-spin' : ''}`} />
+            <span>{syncingTracking ? 'Syncing...' : 'Sync Tracking'}</span>
+          </button>
+        ) : null}
       </div>
 
       {orders.length > 0 ? (
@@ -146,6 +249,10 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
             { id: 'all', label: 'All' },
             { id: 'pending_confirmation', label: 'Pending' },
             { id: 'confirmed', label: 'Confirmed' },
+            { id: 'processing', label: 'Packed' },
+            { id: 'shipped', label: 'Shipped' },
+            { id: 'delivered', label: 'Delivered' },
+            { id: 'returns', label: 'Returns' },
             { id: 'cancelled', label: 'Cancelled' },
           ] as const).map((tab) => (
             <button
@@ -166,7 +273,7 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
 
       {orders.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[#D4D7DF] bg-[#F8F8FA] px-4 py-6 text-center text-xs text-[#7F8594]">
-          No orders yet. Tap <strong>Buy Now</strong> on any product to create a WhatsApp order.
+          No orders yet. Customer orders will appear here automatically.
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[#D4D7DF] bg-[#F8F8FA] px-4 py-5 text-center text-xs text-[#7F8594]">
@@ -176,11 +283,21 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
         <div className="space-y-2.5">
           {filtered.map((order) => {
             const liveVariant = variantById.get(order.variantId);
-            const meta = STATUS_META[order.status] ?? STATUS_META.pending_confirmation;
-            const StatusIcon = meta.icon;
-            const waUrl = buildWhatsAppOrderUrl(
-              order.sellerWhatsappNumber || sellerWhatsapp,
-              order.messageText,
+            const meta = ORDER_STATUS_META[order.status] ?? ORDER_STATUS_META.pending_confirmation;
+            const isEditing = editingOrderId === order.id;
+            const statusUpdateWaUrl = buildWhatsAppOrderUrl(
+              order.whatsappNumber || order.mobileNumber || sellerWhatsapp,
+              buildCustomerStatusWhatsAppMessage({
+                orderCode: order.orderCode,
+                productName: order.productName,
+                designNumber: order.designNumber,
+                status: order.status,
+                courierName: order.courierName,
+                trackingNumber: order.trackingNumber,
+                estimatedDelivery: order.estimatedDelivery,
+                statusNote: order.statusNote,
+                returnReason: order.returnReason,
+              }),
             );
             const addressParts = [
               order.houseFlatNumber,
@@ -189,12 +306,14 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
             ]
               .filter(Boolean)
               .join(', ');
+            const priceLabel = formatCurrencyPrice(order.totalAmount, order.currency || 'INR');
 
             return (
               <div
                 key={order.id}
                 className="rounded-xl border border-[#E4E5EB] bg-[#FBFBFD] p-3 space-y-2.5"
               >
+                {/* Top Summary */}
                 <div className="flex gap-2.5 items-start">
                   <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#EFEFF3] border border-[#E4E5EB]">
                     <BlobImage
@@ -207,13 +326,17 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-mono text-xs font-bold text-[#14161A] tabular-nums">
-                        {order.shareCode ? `${order.shareCode} · ` : ''}
+                        {order.orderCode ? `${order.orderCode} · ` : ''}
                         {order.designNumber}
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${meta.className}`}
                       >
-                        <StatusIcon className="h-3 w-3" />
+                        {isReturnStatus(order.status) ? (
+                          <RotateCcw className="h-3 w-3" />
+                        ) : order.status === 'shipped' || order.status === 'out_for_delivery' ? (
+                          <Truck className="h-3 w-3" />
+                        ) : null}
                         {meta.label}
                       </span>
                     </div>
@@ -222,7 +345,7 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                     </p>
                     <p className="text-[11px] text-[#555963] tabular-nums">
                       {order.color} · {order.size} · Qty {order.quantity}
-                      {order.totalAmount > 0 ? ` · ${formatPrice(order.totalAmount)}` : ''}
+                      {priceLabel ? ` · ${priceLabel}` : ''}
                     </p>
                     <p className="text-[11px] text-[#7F8594] tabular-nums flex items-center gap-1.5">
                       <span>{formatShortDate(order.createdAt)}</span>
@@ -238,13 +361,37 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                   </div>
                 </div>
 
+                {/* Customer, Address & Payment */}
                 <div className="rounded-lg bg-white border border-[#EFEFF4] px-2.5 py-2 text-[11px] text-[#3A3E47] space-y-1">
                   <p className="font-semibold text-[#14161A]">
                     {order.customerName} · {order.mobileNumber}
+                    {order.customerEmail ? ` · ${order.customerEmail}` : ''}
                   </p>
                   <p className="text-[#555963]">
                     {addressParts}, {order.city}, {order.state} - {order.pinCode}
                   </p>
+                  {order.courierName || order.trackingNumber || order.estimatedDelivery ? (
+                    <p className="text-[11px] font-medium text-[#1D2B4F] pt-0.5">
+                      <Truck className="h-3 w-3 inline mr-1 -mt-0.5" />
+                      {[
+                        order.courierName,
+                        order.trackingNumber ? `AWB: ${order.trackingNumber}` : '',
+                        order.estimatedDelivery ? `ETA: ${order.estimatedDelivery}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  ) : null}
+                  {order.returnReason ? (
+                    <p className="text-[11px] text-[#C2410C]">
+                      <strong>Return:</strong> {order.returnReason}
+                    </p>
+                  ) : null}
+                  {order.statusNote ? (
+                    <p className="text-[11px] text-[#555963]">
+                      <strong>Note:</strong> {order.statusNote}
+                    </p>
+                  ) : null}
                   <div className="pt-1 flex flex-wrap items-center gap-1.5 border-t border-[#F1F2F6]">
                     <span
                       className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
@@ -267,23 +414,147 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                         UTR: {order.transactionId}
                       </span>
                     ) : null}
-                    {order.paymentMode === 'online' && order.paidAmount && order.paidAmount > 0 ? (
-                      <span className="text-[10px] font-semibold text-[#047857] tabular-nums">
-                        Paid: {formatPrice(order.paidAmount)}
-                      </span>
-                    ) : null}
                   </div>
                 </div>
 
+                {/* Expandable Delivery & Return Processing Editor */}
+                {isEditing ? (
+                  <div className="rounded-xl border border-[#C7D2FE] bg-[#F5F7FF] p-3 space-y-2.5">
+                    <div className="text-xs font-bold text-[#1D2B4F]">
+                      Update Delivery / Return Process
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#555963] mb-1">
+                          Order Status
+                        </label>
+                        <select
+                          value={draftStatus}
+                          onChange={(e) => setDraftStatus(e.target.value as OrderStatus)}
+                          className="w-full min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs font-semibold text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+                        >
+                          {ALL_ORDER_STATUSES.map((st) => (
+                            <option key={st} value={st}>
+                              {ORDER_STATUS_META[st].label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#555963] mb-1">
+                          Expected Delivery Date
+                        </label>
+                        <input
+                          type="date"
+                          value={draftEta}
+                          onChange={(e) => setDraftEta(e.target.value)}
+                          className="w-full min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#555963] mb-1">
+                          Courier Name
+                        </label>
+                        <input
+                          type="text"
+                          value={draftCourier}
+                          onChange={(e) => setDraftCourier(e.target.value)}
+                          placeholder="e.g. Delhivery, BlueDart, India Post"
+                          className="w-full min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#555963] mb-1">
+                          Tracking / AWB Number
+                        </label>
+                        <input
+                          type="text"
+                          value={draftTrackingNo}
+                          onChange={(e) => setDraftTrackingNo(e.target.value)}
+                          placeholder="e.g. DLV123456789"
+                          className="w-full min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 font-mono text-xs text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#555963] mb-1">
+                        Status Update Note (shown to customer)
+                      </label>
+                      <input
+                        type="text"
+                        value={draftNote}
+                        onChange={(e) => setDraftNote(e.target.value)}
+                        placeholder="e.g. Dispatched from Jaipur warehouse"
+                        className="w-full min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#14161A] focus:border-[#1D2B4F] focus:outline-none"
+                      />
+                    </div>
+
+                    {isReturnStatus(draftStatus) ? (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#C2410C] mb-1">
+                          Return / Refund Note
+                        </label>
+                        <input
+                          type="text"
+                          value={draftReturnReason}
+                          onChange={(e) => setDraftReturnReason(e.target.value)}
+                          placeholder="e.g. Size exchange pickup scheduled / Refund sent"
+                          className="w-full min-h-[38px] rounded-lg border border-[#FDBA74] bg-white px-2.5 text-xs text-[#14161A] focus:border-[#EA580C] focus:outline-none"
+                        />
+                      </div>
+                    ) : null}
+
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={savingId === order.id}
+                        onClick={() => void handleSaveProcessUpdate(order)}
+                        className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1D2B4F] px-3 text-xs font-bold text-white hover:bg-[#15203B] disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>
+                          {savingId === order.id ? 'Updating...' : 'Save & Update Tracker'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingOrderId(null)}
+                        className="min-h-[40px] rounded-lg border border-[#D4D7DF] bg-white px-3 text-xs font-semibold text-[#555963]"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Action Buttons */}
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openManagePanel(order)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#1D2B4F] px-2.5 text-[11px] font-bold text-white hover:bg-[#15203B]"
+                  >
+                    <Truck className="h-3.5 w-3.5" />
+                    <span>Manage</span>
+                    {isEditing ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+
                   <a
-                    href={waUrl}
+                    href={statusUpdateWaUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[11px] font-bold text-white hover:bg-[#15803D]"
                   >
                     <MessageCircle className="h-3.5 w-3.5" />
-                    <span>WhatsApp</span>
+                    <span>Notify</span>
                   </a>
 
                   <button
@@ -307,15 +578,15 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                     >
                       <CreditCard className="h-3.5 w-3.5" />
                       <span>
-                        {order.paymentStatus === 'verified' ? 'Unverify Pay' : 'Verify Pay'}
+                        {order.paymentStatus === 'verified' ? 'Unverify' : 'Verify Pay'}
                       </span>
                     </button>
                   ) : null}
 
-                  {order.status !== 'confirmed' ? (
+                  {order.status === 'pending_confirmation' ? (
                     <button
                       type="button"
-                      onClick={() => void handleStatusChange(order.id, 'confirmed')}
+                      onClick={() => void handleQuickStatus(order, 'confirmed')}
                       className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 text-[11px] font-semibold text-[#047857]"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
@@ -323,10 +594,10 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                     </button>
                   ) : null}
 
-                  {order.status !== 'cancelled' ? (
+                  {order.status !== 'cancelled' && !isReturnStatus(order.status) && order.status !== 'delivered' ? (
                     <button
                       type="button"
-                      onClick={() => void handleStatusChange(order.id, 'cancelled')}
+                      onClick={() => void handleQuickStatus(order, 'cancelled')}
                       className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 text-[11px] font-semibold text-[#B91C1C]"
                     >
                       <XCircle className="h-3.5 w-3.5" />
@@ -352,7 +623,7 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
       <ConfirmDialog
         open={Boolean(confirmDeleteId)}
         title="Delete this order?"
-        message="This will remove this order record from local Order History."
+        message="This will remove this order record from Order History and customer tracking."
         confirmLabel="Delete Order"
         cancelLabel="Cancel"
         destructive

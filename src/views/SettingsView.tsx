@@ -28,7 +28,9 @@ import {
   pushPublicStoreConfig,
   subscribeCloudOrders,
 } from '../utils/cloudSync';
+import { subscribeCloudInquiries } from '../utils/inquiries';
 import type {
+  CustomerInquiryRecord,
   LanguageMode,
   OrderRecord,
   SellerSettings,
@@ -48,6 +50,7 @@ import { digitsOnly, isValidMobileNumber } from '../utils/whatsapp';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { CloudSyncCard } from '../components/CloudSyncCard';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { CustomerInquiriesSection } from '../components/CustomerInquiriesSection';
 import { OrderHistorySection } from '../components/OrderHistorySection';
 import { PaymentMethodsSettingsSection } from '../components/PaymentMethodsSettingsSection';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -111,6 +114,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [cloudConnected, setCloudConnected] = useState(false);
   const [cloudEmail, setCloudEmail] = useState<string | null>(null);
   const [cloudOrders, setCloudOrders] = useState<OrderRecord[]>([]);
+  const [cloudInquiries, setCloudInquiries] = useState<CustomerInquiryRecord[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -131,15 +135,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     if (!cloudConnected) {
       setCloudOrders([]);
+      setCloudInquiries([]);
       return;
     }
-    const unsub = subscribeCloudOrders(
+    const unsubOrders = subscribeCloudOrders(
       (list) => setCloudOrders(list),
       (err) => {
         console.error('Cloud orders listener error:', err);
       },
     );
-    return unsub;
+    const unsubInquiries = subscribeCloudInquiries(
+      (list) => setCloudInquiries(list),
+      (err) => {
+        console.error('Cloud inquiries listener error:', err);
+      },
+    );
+    return () => {
+      unsubOrders();
+      unsubInquiries();
+    };
   }, [cloudConnected]);
 
   const cloudOrderIdSet = useMemo(
@@ -511,6 +525,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         cloudConnected={cloudConnected}
         variantById={variantById}
         sellerWhatsapp={sellerWhatsapp}
+        onNotify={onNotify}
+      />
+
+      {/* Customer Questions (Ask Seller Inbox) */}
+      <CustomerInquiriesSection
+        inquiries={cloudInquiries}
+        cloudConnected={cloudConnected}
+        businessName={sellerSettings.businessName}
         onNotify={onNotify}
       />
 

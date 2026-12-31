@@ -134,7 +134,24 @@ export interface BackupManifestPhoto {
   dataUrl?: string;
 }
 
-export type OrderStatus = 'pending_confirmation' | 'confirmed' | 'cancelled';
+export type OrderStatus =
+  | 'pending_confirmation'
+  | 'confirmed'
+  | 'processing'
+  | 'shipped'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled'
+  | 'return_requested'
+  | 'return_approved'
+  | 'returned'
+  | 'refunded';
+
+export interface OrderTimelineEvent {
+  status: OrderStatus;
+  note?: string;
+  at: string;
+}
 
 export type PaymentMethodType = 'upi' | 'bank';
 
@@ -158,6 +175,7 @@ export interface PaymentMethodConfig {
 
 export interface OrderRecord {
   id: string;
+  orderCode?: string;
   variantId: string;
   mainDesignId: string;
   designNumber: string;
@@ -168,9 +186,11 @@ export interface OrderRecord {
   quantity: number;
   unitPrice: number;
   totalAmount: number;
+  currency?: string;
   customerName: string;
   mobileNumber: string;
   whatsappNumber: string;
+  customerEmail?: string;
   deliveryAddress: string;
   houseFlatNumber: string;
   areaLocality: string;
@@ -188,6 +208,78 @@ export interface OrderRecord {
   paymentStatus?: OrderPaymentStatus;
   messageText: string;
   status: OrderStatus;
+  courierName?: string;
+  trackingNumber?: string;
+  estimatedDelivery?: string;
+  statusNote?: string;
+  returnReason?: string;
+  timeline?: OrderTimelineEvent[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicOrderTrackingRecord {
+  id: string;
+  orderCode: string;
+  designNumber: string;
+  shareCode?: string;
+  productName: string;
+  color: string;
+  size: string;
+  quantity: number;
+  totalAmount: number;
+  currency: string;
+  city: string;
+  state: string;
+  paymentMode: OrderPaymentMode;
+  paymentStatus: OrderPaymentStatus;
+  status: OrderStatus;
+  courierName?: string;
+  trackingNumber?: string;
+  estimatedDelivery?: string;
+  statusNote?: string;
+  returnReason?: string;
+  timeline: OrderTimelineEvent[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type InquiryTopic =
+  | 'product'
+  | 'size_fit'
+  | 'price_bulk'
+  | 'delivery'
+  | 'return_exchange'
+  | 'payment'
+  | 'other';
+
+export type InquiryStatus = 'open' | 'answered' | 'closed';
+
+export interface CustomerInquiryRecord {
+  id: string;
+  ticketCode: string;
+  customerName: string;
+  mobileNumber: string;
+  customerEmail?: string;
+  topic: InquiryTopic;
+  referenceCode?: string;
+  question: string;
+  status: InquiryStatus;
+  sellerReply?: string;
+  repliedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicInquiryTrackingRecord {
+  id: string;
+  ticketCode: string;
+  topic: InquiryTopic;
+  referenceCode?: string;
+  question: string;
+  status: InquiryStatus;
+  sellerReply?: string;
+  repliedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

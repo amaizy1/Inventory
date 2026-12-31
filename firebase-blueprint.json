@@ -129,6 +129,7 @@
       "description": "Customer order submitted from either the in-app Buy Now form or a public product order link. Contains PII and is readable/updatable/deletable strictly by the verified store owner.",
       "type": "object",
       "properties": {
+        "orderCode": { "type": "string", "maxLength": 24 },
         "variantId": { "type": "string", "maxLength": 128 },
         "mainDesignId": { "type": "string", "maxLength": 128 },
         "designNumber": { "type": "string", "maxLength": 80 },
@@ -141,6 +142,7 @@
         "totalAmount": { "type": "number" },
         "currency": { "type": "string", "maxLength": 6, "pattern": "^[A-Z]{3,6}$" },
         "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
         "mobileNumber": { "type": "string", "minLength": 10, "maxLength": 20 },
         "whatsappNumber": { "type": "string", "maxLength": 20 },
         "deliveryAddress": { "type": "string", "minLength": 1, "maxLength": 400 },
@@ -164,7 +166,28 @@
         "messageText": { "type": "string", "maxLength": 2500 },
         "status": {
           "type": "string",
-          "enum": ["pending_confirmation", "confirmed", "cancelled"]
+          "enum": [
+            "pending_confirmation",
+            "confirmed",
+            "processing",
+            "shipped",
+            "out_for_delivery",
+            "delivered",
+            "cancelled",
+            "return_requested",
+            "return_approved",
+            "returned",
+            "refunded"
+          ]
+        },
+        "courierName": { "type": "string", "maxLength": 80 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "estimatedDelivery": { "type": "string", "maxLength": 40 },
+        "statusNote": { "type": "string", "maxLength": 400 },
+        "returnReason": { "type": "string", "maxLength": 400 },
+        "timeline": {
+          "type": "array",
+          "description": "Bounded list (max 40) of status transition events with timestamps and optional notes."
         },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -186,6 +209,135 @@
         "paymentMode",
         "paymentStatus",
         "messageText",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderTracking": {
+      "title": "Public Order Tracking",
+      "description": "Zero-PII companion tracking document enabling customers to look up delivery and return status by SHA-256 hashed mobile number, SHA-256 hashed email, or orderCode. Public get and limit-bounded list (<= 25), public create locked to pending_confirmation, and owner-only update/delete.",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "mobileHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "emailHash": { "type": "string", "maxLength": 64 },
+        "designNumber": { "type": "string", "maxLength": 80 },
+        "shareCode": { "type": "string", "maxLength": 40 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "color": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 6, "pattern": "^[A-Z]{3,6}$" },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 100 },
+        "paymentMode": { "type": "string", "enum": ["cod", "online"] },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["cod_pending", "awaiting_verification", "verified"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending_confirmation",
+            "confirmed",
+            "processing",
+            "shipped",
+            "out_for_delivery",
+            "delivered",
+            "cancelled",
+            "return_requested",
+            "return_approved",
+            "returned",
+            "refunded"
+          ]
+        },
+        "courierName": { "type": "string", "maxLength": 80 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "estimatedDelivery": { "type": "string", "maxLength": 40 },
+        "statusNote": { "type": "string", "maxLength": 400 },
+        "returnReason": { "type": "string", "maxLength": 400 },
+        "timeline": {
+          "type": "array",
+          "description": "Bounded list (max 40) of public tracking timeline events."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderCode",
+        "mobileHash",
+        "designNumber",
+        "productName",
+        "color",
+        "size",
+        "quantity",
+        "totalAmount",
+        "paymentMode",
+        "paymentStatus",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Inquiry": {
+      "title": "Customer Inquiry",
+      "description": "Customer question sent to the store owner via Ask Seller. Contains PII and is readable/updatable/deletable strictly by the verified store owner.",
+      "type": "object",
+      "properties": {
+        "ticketCode": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mobileNumber": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "topic": {
+          "type": "string",
+          "enum": ["product", "size_fit", "price_bulk", "delivery", "return_exchange", "payment", "other"]
+        },
+        "referenceCode": { "type": "string", "maxLength": 60 },
+        "question": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "answered", "closed"] },
+        "sellerReply": { "type": "string", "maxLength": 1200 },
+        "repliedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ticketCode",
+        "customerName",
+        "mobileNumber",
+        "topic",
+        "question",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InquiryTracking": {
+      "title": "Public Inquiry Tracking",
+      "description": "Zero-PII companion mirror for tracking seller answers by SHA-256 mobileHash, SHA-256 emailHash, or ticketCode. Public get and limit-bounded list (<= 25), create locked to open with no reply; owner-only update/delete.",
+      "type": "object",
+      "properties": {
+        "ticketCode": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "mobileHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "emailHash": { "type": "string", "maxLength": 64 },
+        "topic": {
+          "type": "string",
+          "enum": ["product", "size_fit", "price_bulk", "delivery", "return_exchange", "payment", "other"]
+        },
+        "referenceCode": { "type": "string", "maxLength": 60 },
+        "question": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "answered", "closed"] },
+        "sellerReply": { "type": "string", "maxLength": 1200 },
+        "repliedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ticketCode",
+        "mobileHash",
+        "topic",
+        "question",
         "status",
         "createdAt",
         "updatedAt"
@@ -212,6 +364,18 @@
     "/orders/{orderId}": {
       "schema": { "$ref": "Order" },
       "description": "Incoming customer orders (PII protected). Public create-only with strict schema/size/status validation; read, list, update, and delete allowed only for verified store owner."
+    },
+    "/order_tracking/{orderId}": {
+      "schema": { "$ref": "OrderTracking" },
+      "description": "Zero-PII customer order tracking mirror indexed by SHA-256 mobileHash, optional SHA-256 emailHash, and orderCode. Public get, limit-bounded list (<= 25), create locked to pending_confirmation; owner-only update/delete."
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "Inquiry" },
+      "description": "Customer inquiries (PII protected). Public create locked to open with no reply; read, list, update, and delete allowed strictly for verified store owner."
+    },
+    "/inquiry_tracking/{inquiryId}": {
+      "schema": { "$ref": "InquiryTracking" },
+      "description": "Zero-PII customer inquiry answer tracking mirror indexed by SHA-256 mobileHash, optional SHA-256 emailHash, and ticketCode. Public get, limit-bounded list (<= 25), create locked to open with no reply; owner-only update/delete."
     }
   }
 }

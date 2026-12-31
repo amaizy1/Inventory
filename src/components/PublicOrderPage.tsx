@@ -11,6 +11,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  ShoppingBag,
 } from 'lucide-react';
 import { db, getSellerSettings, saveOrderRecord } from '../db/catalogueDb';
 import type { DesignPhoto, OrderPaymentMode, SellerSettings } from '../types/catalogue';
@@ -31,6 +32,7 @@ import {
   type CloudPublicStoreConfig,
 } from '../utils/cloudSync';
 import { fetchCloudPhotoForOrderLink } from '../utils/catalogueCloudSync';
+import { generateOrderCode, isValidEmail } from '../utils/orderTracking';
 import {
   buildOrderWhatsAppMessage,
   buildWhatsAppOrderUrl,
@@ -64,6 +66,8 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   const [mobileNumber, setMobileNumber] = useState('');
   const [sameAsMobile, setSameAsMobile] = useState(true);
   const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [orderCode] = useState(() => generateOrderCode());
   const [houseFlatNumber, setHouseFlatNumber] = useState('');
   const [areaLocality, setAreaLocality] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
@@ -84,8 +88,12 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submittedMessage, setSubmittedMessage] = useState<string | null>(null);
+  const [submittedMode, setSubmittedMode] = useState<'app' | 'whatsapp'>('app');
+  const [submittedCloudSynced, setSubmittedCloudSynced] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submittingMode, setSubmittingMode] = useState<'app' | 'whatsapp' | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [sharingPhoto, setSharingPhoto] = useState(false);
 
@@ -269,9 +277,11 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   const orderMessage = useMemo(
     () =>
       buildOrderWhatsAppMessage({
+        orderCode,
         customerName,
         mobileNumber,
         whatsappNumber: effectiveWa,
+        customerEmail: customerEmail.trim() || undefined,
         houseFlatNumber,
         areaLocality,
         deliveryAddress,
@@ -300,9 +310,11 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
         paymentDate: effectivePaymentMode === 'online' ? paymentDate : undefined,
       }),
     [
+      orderCode,
       customerName,
       mobileNumber,
       effectiveWa,
+      customerEmail,
       houseFlatNumber,
       areaLocality,
       deliveryAddress,
@@ -354,6 +366,9 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
     }
     if (!sameAsMobile && whatsappNumber.trim() && !isValidMobileNumber(whatsappNumber)) {
       next.whatsappNumber = 'Enter a valid 10-digit WhatsApp number.';
+    }
+    if (customerEmail.trim() && !isValidEmail(customerEmail)) {
+      next.customerEmail = 'Enter a valid email address.';
     }
     if (!deliveryAddress.trim()) {
       next.deliveryAddress = 'Full delivery address is required.';
@@ -424,8 +439,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitOrder = async (mode: 'app' | 'whatsapp') => {
     if (submitting) return;
     if (!validate()) {
       showNotice('Please complete all required details correctly.');
@@ -433,6 +447,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
     }
 
     setSubmitting(true);
+    setSubmittingMode(mode);
     try {
       const paymentMethodLabel =
         effectivePaymentMode === 'online'
@@ -452,6 +467,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
       try {
         if (resolvedVid) {
           const saved = await saveOrderRecord({
+            orderCode,
             variantId: resolvedVid,
             mainDesignId: matchedVariantIds?.mainDesignId || '',
             designNumber: displayDesignNumber || displayPrintNumber,
@@ -462,9 +478,11 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
             quantity: safeQty,
             unitPrice,
             totalAmount,
+            currency,
             customerName: customerName.trim(),
             mobileNumber: mobileNumber.trim(),
             whatsappNumber: effectiveWa || mobileNumber.trim(),
+            customerEmail: customerEmail.trim().toLowerCase() || undefined,
             deliveryAddress: deliveryAddress.trim(),
             houseFlatNumber: houseFlatNumber.trim(),
             areaLocality: areaLocality.trim(),
@@ -490,11 +508,12 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
         // Public customer browsers without local IndexedDB variant still submit to cloud & WhatsApp
       }
 
-      // Sync customer order to Admin's live Cloud Order History (bounded wait so offline users aren't blocked)
+      // Sync customer order to Admin's live Cloud Order History + Tracking
       let syncedToCloud = false;
       try {
         const cloudTask = submitCloudOrder({
           id: savedLocalId,
+          orderCode,
           variantId: resolvedVid || undefined,
           mainDesignId: matchedVariantIds?.mainDesignId || undefined,
           designNumber: displayDesignNumber || displayPrintNumber,
@@ -509,6 +528,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
           customerName: customerName.trim(),
           mobileNumber: mobileNumber.trim(),
           whatsappNumber: effectiveWa || mobileNumber.trim(),
+          customerEmail: customerEmail.trim().toLowerCase() || undefined,
           deliveryAddress: deliveryAddress.trim(),
           houseFlatNumber: houseFlatNumber.trim(),
           areaLocality: areaLocality.trim(),
@@ -530,30 +550,47 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
             syncedToCloud = true;
           })
           .catch(() => {
-            // Offline or unreachable — WhatsApp flow still completes cleanly
+            // Offline or unreachable
           });
+        const timeoutMs = mode === 'app' ? 6000 : 2500;
         await Promise.race([
           cloudTask,
-          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
         ]);
       } catch {
-        // Keep WhatsApp ordering functional even if cloud write fails
+        // Non-blocking fallback
       }
 
+      setSubmittedMode(mode);
+      setSubmittedCloudSynced(syncedToCloud);
       setSubmittedMessage(orderMessage);
-      if (syncedToCloud) {
-        showNotice('Order sent to Seller Order History. Press Send in WhatsApp to confirm.');
-      }
 
-      const hasPhoto = Boolean(attachedPhotoFile || localPhoto);
-      if (hasPhoto) {
-        await handleSharePhotoToWhatsApp(orderMessage);
+      if (mode === 'whatsapp') {
+        if (syncedToCloud) {
+          showNotice('Order sent to Seller Order History. Press Send in WhatsApp to confirm.');
+        }
+        const hasPhoto = Boolean(attachedPhotoFile || localPhoto);
+        if (hasPhoto) {
+          await handleSharePhotoToWhatsApp(orderMessage);
+        } else {
+          openExternalLinkSafe(buildWhatsAppOrderUrl(sellerWa, orderMessage));
+        }
       } else {
-        openExternalLinkSafe(buildWhatsAppOrderUrl(sellerWa, orderMessage));
+        showNotice(
+          syncedToCloud
+            ? `Order ${orderCode} placed in app! Awaiting seller confirmation.`
+            : 'Could not reach online server — please check internet or send on WhatsApp.',
+        );
       }
     } finally {
       setSubmitting(false);
+      setSubmittingMode(null);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitOrder('app');
   };
 
   const handleCopyMessage = async () => {
@@ -588,7 +625,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
               {businessName}
             </h1>
             <p className="text-[10px] font-medium text-[#7F8594] leading-none">
-              Direct WhatsApp Order Form
+              Direct App &amp; WhatsApp Order Form
             </p>
           </div>
         </div>
@@ -687,14 +724,70 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
           /* Post-Submit Honest Awaiting Confirmation View */
           <section className="rounded-2xl bg-white border border-[#E4E5EB] p-5 space-y-4">
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="h-6 w-6 text-[#D97706] shrink-0 mt-0.5" />
-              <div>
+              <CheckCircle2
+                className={`h-6 w-6 shrink-0 mt-0.5 ${
+                  submittedMode === 'app' && submittedCloudSynced
+                    ? 'text-[#059669]'
+                    : 'text-[#D97706]'
+                }`}
+              />
+              <div className="min-w-0">
                 <h3 className="text-base font-bold text-[#14161A]">
-                  Ready to Send — Awaiting Confirmation
+                  {submittedMode === 'app'
+                    ? submittedCloudSynced
+                      ? 'Order Placed in App — Pending Confirmation'
+                      : 'Could Not Reach Online Server'
+                    : 'Ready to Send — Awaiting Confirmation'}
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-[#555963]">
-                  Your order has <strong>not been delivered or confirmed yet</strong>. You must
-                  press <strong>Send</strong> manually inside WhatsApp.
+                  {submittedMode === 'app' ? (
+                    submittedCloudSynced ? (
+                      <>
+                        Your order has been sent directly to the store without WhatsApp. It stays{' '}
+                        <strong>Pending Confirmation</strong> until the seller reviews and accepts
+                        it.
+                      </>
+                    ) : (
+                      <>
+                        Please check your internet connection and tap <strong>Edit Details</strong>{' '}
+                        to retry, or send your order on WhatsApp below.
+                      </>
+                    )
+                  ) : (
+                    <>
+                      Your order has <strong>not been delivered or confirmed yet</strong>. You must
+                      press <strong>Send</strong> manually inside WhatsApp.
+                    </>
+                  )}
+                </p>
+                <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#EEF2FF] border border-[#C7D2FE] px-2.5 py-1">
+                  <span className="font-mono text-xs font-bold text-[#1D2B4F]">
+                    Order ID: {orderCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void copyTextSafe(orderCode).then((ok) => {
+                        if (ok) {
+                          setCopiedCode(true);
+                          window.setTimeout(() => setCopiedCode(false), 1600);
+                          showNotice('Order ID copied.');
+                        }
+                      });
+                    }}
+                    className="text-[#1D2B4F] hover:opacity-75"
+                    aria-label="Copy Order ID"
+                  >
+                    {copiedCode ? (
+                      <Check className="h-3.5 w-3.5 text-[#059669]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] text-[#7F8594]">
+                  You can track delivery &amp; return status anytime on the store using your
+                  Mobile Number, Email, or Order ID.
                 </p>
               </div>
             </div>
@@ -706,32 +799,47 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
             </div>
 
             <div className="space-y-2">
-              {hasAnyPhoto ? (
-                <button
-                  type="button"
-                  disabled={sharingPhoto}
-                  onClick={() => void handleSharePhotoToWhatsApp(submittedMessage)}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-4 text-sm font-bold text-white hover:bg-[#15203B] disabled:opacity-60"
-                >
-                  <ImagePlus className="h-4.5 w-4.5" />
-                  <span>
-                    {sharingPhoto ? 'Preparing Photo...' : '1. Share Full Photo + Order Message'}
-                  </span>
-                </button>
-              ) : null}
+              {submittedMode === 'whatsapp' ? (
+                <>
+                  {hasAnyPhoto ? (
+                    <button
+                      type="button"
+                      disabled={sharingPhoto}
+                      onClick={() => void handleSharePhotoToWhatsApp(submittedMessage)}
+                      className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D2B4F] px-4 text-sm font-bold text-white hover:bg-[#15203B] disabled:opacity-60"
+                    >
+                      <ImagePlus className="h-4.5 w-4.5" />
+                      <span>
+                        {sharingPhoto ? 'Preparing Photo...' : '1. Share Full Photo + Order Message'}
+                      </span>
+                    </button>
+                  ) : null}
 
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D]"
-              >
-                <MessageCircle className="h-5 w-5" />
-                <span>
-                  {hasAnyPhoto ? '2. Open WhatsApp Order Message' : 'Open WhatsApp to Send Order'}
-                </span>
-                <ExternalLink className="h-4 w-4 opacity-80" />
-              </a>
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D]"
+                  >
+                    <MessageCircle className="h-5 w-5" />
+                    <span>
+                      {hasAnyPhoto ? '2. Open WhatsApp Order Message' : 'Open WhatsApp to Send Order'}
+                    </span>
+                    <ExternalLink className="h-4 w-4 opacity-80" />
+                  </a>
+                </>
+              ) : (
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-4 text-xs font-bold text-[#15803D] hover:bg-[#DCFCE7] transition-colors"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  <span>Also Send on WhatsApp (Optional)</span>
+                  <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+                </a>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -942,6 +1050,30 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-[#555963] mb-1">
+                  Email Address <span className="text-[#7F8594] font-normal">(Optional — for tracking)</span>
+                </label>
+                <input
+                  type="email"
+                  inputMode="email"
+                  value={customerEmail}
+                  onChange={(e) => {
+                    setCustomerEmail(e.target.value);
+                    clearError('customerEmail');
+                  }}
+                  placeholder="e.g. name@example.com"
+                  className={`w-full min-h-[44px] rounded-xl border px-3 text-sm focus:outline-none ${
+                    errors.customerEmail ? 'border-[#B91C1C] bg-[#FEF2F2]' : 'border-[#D4D7DF] focus:border-[#1D2B4F]'
+                  }`}
+                />
+                {errors.customerEmail ? (
+                  <p className="mt-1 text-[11px] font-medium text-[#B91C1C]">
+                    {errors.customerEmail}
+                  </p>
+                ) : null}
+              </div>
+
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-xs font-semibold text-[#555963] mb-1">
@@ -1060,7 +1192,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
 
               <p className="text-[11px] text-[#7F8594]">
                 Privacy: Your personal address and transaction details are never stored in any
-                public URL — they are sent only when you manually press Send in WhatsApp.
+                public URL — only shared privately with the store owner when you place the order.
               </p>
             </section>
 
@@ -1099,23 +1231,36 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
 
       {/* Sticky Bottom Action Bar */}
       {!submittedMessage ? (
-        <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[#E4E5EB] bg-white px-3 sm:px-5 py-3 pb-safe shadow-[0_-4px_16px_rgba(20,22,26,0.06)]">
-          <div className="mx-auto max-w-xl flex items-center gap-3">
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-[#7F8594]">Total Amount</div>
-              <div className="text-lg font-bold text-[#14161A] tabular-nums leading-tight">
+        <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[#E4E5EB] bg-white px-3 sm:px-5 pt-2.5 pb-3 pb-safe shadow-[0_-4px_16px_rgba(20,22,26,0.06)]">
+          <div className="mx-auto max-w-xl space-y-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-xs font-medium text-[#7F8594]">Total Amount</span>
+              <span className="text-base font-bold text-[#14161A] tabular-nums leading-tight">
                 {totalAmount > 0 ? formatCurrencyPrice(totalAmount, currency) : `Qty ${safeQty}`}
-              </div>
+              </span>
             </div>
-            <button
-              type="submit"
-              form="public-order-form"
-              disabled={submitting}
-              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 text-sm font-bold text-white hover:bg-[#15803D] active:scale-[0.99] disabled:opacity-60 transition-all whitespace-nowrap"
-            >
-              <MessageCircle className="h-5 w-5 shrink-0" />
-              <span>{submitting ? 'PLACING ORDER...' : 'ORDER NOW ON WHATSAPP'}</span>
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="submit"
+                form="public-order-form"
+                disabled={submitting}
+                className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1D2B4F] px-3 text-xs sm:text-sm font-bold text-white hover:bg-[#15203B] active:scale-[0.99] disabled:opacity-60 transition-all whitespace-nowrap"
+              >
+                <ShoppingBag className="h-4 w-4 shrink-0" />
+                <span>{submitting && submittingMode === 'app' ? 'PLACING...' : 'PLACE ORDER'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitOrder('whatsapp')}
+                className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#16A34A] px-3 text-xs sm:text-sm font-bold text-white hover:bg-[#15803D] active:scale-[0.99] disabled:opacity-60 transition-all whitespace-nowrap"
+              >
+                <MessageCircle className="h-4 w-4 shrink-0" />
+                <span>
+                  {submitting && submittingMode === 'whatsapp' ? 'OPENING...' : 'WHATSAPP ORDER'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
