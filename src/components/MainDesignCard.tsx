@@ -70,15 +70,20 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
 
   const colorLabel =
     variantCount === 1 ? t('colorCount', lang, true) : t('colorsCount', lang, true);
-  const metaText = group.title ? group.title : `${variantCount} ${colorLabel}`;
+  const topLabel = group.category?.trim() || group.mainDesignCode || displayNumber;
+  const titleLine =
+    group.title?.trim() ||
+    (activeVariant ? `${activeVariant.colorName} · ${displayNumber}` : `${variantCount} ${colorLabel}`);
+  const showRightCode =
+    Boolean(displayNumber) && topLabel.toLowerCase() !== displayNumber.toLowerCase();
 
   return (
-    <div className="group flex flex-col text-left rounded-md bg-white border border-[#E4E5EB] overflow-hidden transition-transform duration-150 hover:border-[#C7CAD4]">
+    <div className="group flex flex-col text-left rounded-[2px] bg-white border border-[#ECEEF2] overflow-hidden transition-colors duration-150 hover:border-[#D4D7DF]">
       {/* Portrait Hero Image (matches VariantCard fashion-store ratio) */}
       <button
         type="button"
         onClick={onOpenGroup}
-        className="relative aspect-[3/4] w-full overflow-hidden bg-[#EFEFF3] block text-left active:opacity-95 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1D2B4F]"
+        className="relative aspect-[3/4] w-full overflow-hidden bg-[#F2F2F5] block text-left active:opacity-95 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1D2B4F]"
       >
         <BlobImage
           blob={activeVariant?.coverPhoto?.blob}
@@ -90,52 +95,52 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
         />
 
         {variantCount > 1 ? (
-          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs tabular-nums">
-            <Layers className="h-3 w-3" />
+          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 rounded-[2px] bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#14161A] backdrop-blur-xs tabular-nums">
+            <Layers className="h-2.5 w-2.5" />
             <span>{variantCount}</span>
           </div>
         ) : null}
       </button>
 
-      {/* Meesho-style Stacked 2-Line Title → Bold Price Info & Interactive Swatches */}
-      <div className="flex flex-1 flex-col gap-1 px-2.5 pt-2 pb-2.5">
+      {/* Compact Fashion-Store Typography + Interactive Swatches */}
+      <div className="flex flex-1 flex-col gap-0.5 px-2 pt-2 pb-2">
         <button
           type="button"
           onClick={onOpenGroup}
-          className="w-full flex flex-1 flex-col gap-1 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D2B4F] rounded-sm"
+          className="w-full flex flex-1 flex-col gap-0.5 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D2B4F] rounded-sm"
         >
-          {/* Line 1: Clean 2-line Title (or Design No. + Color if untitled) */}
-          <span className="text-[13px] font-medium leading-[1.3] text-[#555963] line-clamp-2 break-words">
-            {group.title
-              ? group.title
-              : activeVariant
-                ? `${displayNumber} · ${activeVariant.colorName}`
-                : displayNumber}
-          </span>
-
-          {/* Line 2: Bold Large Price (Meesho hierarchy) + Cover Design No. */}
-          {priceText ? (
-            <div className="mt-auto flex items-baseline justify-between gap-2 min-w-0">
-              <span className="text-[19px] font-bold leading-tight tracking-tight text-[#14161A] tabular-nums">
-                {priceText}
+          {/* Line 1: Small Bold Uppercase Label (Category / Design Code) + Print No. */}
+          <div className="flex items-baseline justify-between gap-1.5 min-w-0">
+            <span className="text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-[0.04em] leading-tight text-[#14161A] truncate">
+              {topLabel}
+            </span>
+            {showRightCode ? (
+              <span className="font-mono text-[10px] font-medium text-[#8C919E] tabular-nums shrink-0">
+                {displayNumber}
               </span>
-              {group.title ? (
-                <span className="font-mono text-[11px] font-semibold text-[#555963] tabular-nums truncate">
-                  {displayNumber}
-                </span>
-              ) : null}
-            </div>
+            ) : null}
+          </div>
+
+          {/* Line 2: Compact Single-Line Muted Title */}
+          <span className="text-[11px] font-normal leading-[1.3] text-[#6B7280] truncate">
+            {titleLine}
+          </span>
+        </button>
+
+        {/* Line 3: Compact Price + Tiny Interactive Color Swatches */}
+        <div className="mt-1 flex items-center justify-between gap-1.5 min-w-0">
+          {priceText ? (
+            <span className="text-[12.5px] sm:text-[13px] font-semibold leading-tight tracking-tight text-[#14161A] tabular-nums shrink-0">
+              {priceText}
+            </span>
           ) : (
-            <span className="font-mono text-[16px] font-bold leading-tight tracking-tight text-[#14161A] tabular-nums truncate">
+            <span className="font-mono text-[11px] font-semibold leading-tight text-[#14161A] tabular-nums truncate">
               {displayNumber}
             </span>
           )}
-        </button>
 
-        {/* Line 3: Interactive Color Swatches + Active Color / Count */}
-        <div className="mt-0.5 flex items-center justify-between gap-1.5 min-w-0">
           {visibleSwatches.length > 0 ? (
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-1 min-w-0">
               {visibleSwatches.map((variant) => {
                 const isSelected = activeVariant?.id === variant.id;
                 return (
@@ -148,7 +153,7 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
                       e.stopPropagation();
                       setSelectedVariantId(variant.id);
                     }}
-                    className={`h-3.5 w-3.5 rounded-full shrink-0 transition-transform ${
+                    className={`h-2.5 w-2.5 rounded-full shrink-0 transition-transform ${
                       isSelected
                         ? 'ring-[1.5px] ring-[#1D2B4F] ring-offset-1 scale-105'
                         : 'border border-black/15 hover:scale-110'
@@ -158,22 +163,14 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
                 );
               })}
               {extraCount > 0 ? (
-                <span className="text-[10px] font-semibold text-[#7F8594] tabular-nums shrink-0 ml-0.5">
+                <span className="text-[10px] font-medium text-[#7F8594] tabular-nums shrink-0">
                   +{extraCount}
                 </span>
               ) : null}
             </div>
           ) : (
-            <span className="text-[11px] text-[#7F8594]">No colors</span>
+            <span className="text-[10px] text-[#7F8594] truncate">{`${variantCount} ${colorLabel}`}</span>
           )}
-
-          <span className="text-[11px] font-medium text-[#6B7280] truncate shrink-0">
-            {group.title
-              ? activeVariant
-                ? activeVariant.colorName
-                : metaText
-              : `${variantCount} ${colorLabel}`}
-          </span>
         </div>
 
         {(onBuyNow || onShareProduct) && activeVariant ? (
@@ -185,9 +182,9 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
                   e.stopPropagation();
                   onBuyNow(activeVariant.id);
                 }}
-                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-2 text-xs font-bold text-white hover:bg-[#15803D] active:scale-[0.98] transition-all"
+                className="flex-1 min-h-[30px] inline-flex items-center justify-center gap-1 rounded-md bg-[#16A34A] px-2 text-[11px] font-semibold text-white hover:bg-[#15803D] active:scale-[0.98] transition-all"
               >
-                <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                <ShoppingBag className="h-3 w-3 shrink-0" />
                 <span>Buy Now</span>
               </button>
             ) : null}
@@ -200,9 +197,9 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
                 }}
                 aria-label="Share Product"
                 title="Share Product"
-                className="h-[36px] w-[36px] shrink-0 inline-flex items-center justify-center rounded-lg border border-[#D4D7DF] bg-[#F8F8FA] text-[#1D2B4F] hover:bg-[#EEF2FF] active:scale-[0.98] transition-all"
+                className="h-[30px] w-[30px] shrink-0 inline-flex items-center justify-center rounded-md border border-[#E4E5EB] bg-[#F8F8FA] text-[#1D2B4F] hover:bg-[#EEF2FF] active:scale-[0.98] transition-all"
               >
-                <Share2 className="h-3.5 w-3.5" />
+                <Share2 className="h-3 w-3" />
               </button>
             ) : null}
           </div>
