@@ -1,9 +1,20 @@
 import { useEffect, useState } from 'react';
 
-export function useBlobUrl(blob: Blob | null | undefined): string | null {
+export function useBlobUrl(
+  blob: Blob | null | undefined,
+  remoteUrl?: string | null,
+): string | null {
   const [url, setUrl] = useState<string | null>(null);
+  const safeRemote =
+    typeof remoteUrl === 'string' && /^https:\/\//i.test(remoteUrl.trim())
+      ? remoteUrl.trim()
+      : null;
 
   useEffect(() => {
+    if (safeRemote && !blob) {
+      setUrl(safeRemote);
+      return;
+    }
     if (!blob) {
       setUrl(null);
       return;
@@ -13,7 +24,7 @@ export function useBlobUrl(blob: Blob | null | undefined): string | null {
     return () => {
       URL.revokeObjectURL(objectUrl);
     };
-  }, [blob]);
+  }, [blob, safeRemote]);
 
-  return url;
+  return blob ? url : safeRemote;
 }

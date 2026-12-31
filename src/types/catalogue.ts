@@ -100,6 +100,8 @@ export interface DesignPhoto {
   mainDesignId: string;
   blob?: Blob;
   bytes?: ArrayBuffer;
+  imageUrl?: string;
+  cloudinaryPublicId?: string;
   mimeType: string;
   originalBytes?: ArrayBuffer;
   originalMimeType?: string;

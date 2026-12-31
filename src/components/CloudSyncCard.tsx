@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Cloud, CloudOff, LogOut, RefreshCw, ShieldCheck, Store, UploadCloud } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Cloud, CloudOff, Image, LogOut, RefreshCw, ShieldCheck, Store, UploadCloud } from 'lucide-react';
 import type { SellerSettings } from '../types/catalogue';
 import {
   pushPublicStoreConfig,
@@ -7,6 +7,7 @@ import {
   signOutOwnerCloud,
 } from '../utils/cloudSync';
 import { publishFullCatalogueToCloud } from '../utils/catalogueCloudSync';
+import { checkCloudinaryStatus } from '../utils/cloudinary';
 import { getCustomCategories } from '../db/catalogueDb';
 import { OWNER_CLOUD_EMAIL } from '../firebase';
 
@@ -28,6 +29,17 @@ export const CloudSyncCard: React.FC<CloudSyncCardProps> = ({
   const [publishingStore, setPublishingStore] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cloudinaryReady, setCloudinaryReady] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkCloudinaryStatus().then((ready) => {
+      if (!cancelled) setCloudinaryReady(ready);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleConnect = async () => {
     setBusy(true);
@@ -114,6 +126,23 @@ export const CloudSyncCard: React.FC<CloudSyncCardProps> = ({
           </span>
         ) : null}
       </div>
+
+      {cloudinaryReady !== null ? (
+        <div
+          className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium ${
+            cloudinaryReady
+              ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+              : 'border-[#E4E5EB] bg-[#F8F8FA] text-[#555963]'
+          }`}
+        >
+          <Image className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {cloudinaryReady
+              ? 'Cloudinary HD CDN active — photos upload in full original quality.'
+              : 'Using built-in cloud photo storage. Add Cloudinary Secrets on the server to store full original HD photos.'}
+          </span>
+        </div>
+      ) : null}
 
       {progressLabel ? (
         <div className="flex items-center gap-2 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-xs font-medium text-[#1D2B4F]">

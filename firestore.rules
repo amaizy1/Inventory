@@ -167,6 +167,20 @@ service cloud.firestore {
         && data.syncedAt is timestamp;
     }
 
+    function isValidCloudinaryUrl(url) {
+      return url is string
+        && url.size() >= 24
+        && url.size() <= 500
+        && url.matches('^https://res\\.cloudinary\\.com/.*$');
+    }
+
+    function isValidCloudinaryPublicId(publicId) {
+      return publicId is string
+        && publicId.size() >= 19
+        && publicId.size() <= 160
+        && publicId.matches('^garment-catalogue/[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidCatalogueVariant(data) {
       return data.keys().hasAll([
           'mainDesignId', 'designNumber', 'colorName', 'colorHex',
@@ -174,7 +188,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'mainDesignId', 'designNumber', 'shareCode', 'colorName', 'colorHex',
-          'price', 'notes', 'coverThumbDataUrl', 'photoIds',
+          'price', 'notes', 'coverThumbDataUrl', 'coverImageUrl', 'coverPublicId', 'photoIds',
           'createdAt', 'updatedAt', 'syncedAt'
         ])
         && data.mainDesignId is string && data.mainDesignId.size() >= 1 && data.mainDesignId.size() <= 128
@@ -189,6 +203,8 @@ service cloud.firestore {
           && data.coverThumbDataUrl.size() <= 340000
           && data.coverThumbDataUrl.matches('^data:image/(jpeg|webp|png);base64,.*$')
         ))
+        && (!('coverImageUrl' in data) || isValidCloudinaryUrl(data.coverImageUrl))
+        && (!('coverPublicId' in data) || isValidCloudinaryPublicId(data.coverPublicId))
         && data.photoIds is list && data.photoIds.size() <= 20
         && data.createdAt is string && data.createdAt.size() <= 40
         && data.updatedAt is string && data.updatedAt.size() <= 40
@@ -197,25 +213,30 @@ service cloud.firestore {
 
     function isValidCataloguePhoto(data) {
       return data.keys().hasAll([
-          'variantId', 'mainDesignId', 'dataUrl', 'mimeType',
+          'variantId', 'mainDesignId', 'mimeType',
           'width', 'height', 'sizeBytes', 'sortOrder', 'fileName',
           'createdAt', 'syncedAt'
         ])
         && data.keys().hasOnly([
-          'variantId', 'mainDesignId', 'dataUrl', 'mimeType',
+          'variantId', 'mainDesignId', 'dataUrl', 'imageUrl', 'cloudinaryPublicId', 'mimeType',
           'width', 'height', 'sizeBytes', 'sortOrder', 'watermarkedCode',
           'fileName', 'createdAt', 'syncedAt'
         ])
+        && (('dataUrl' in data) || ('imageUrl' in data))
         && data.variantId is string && data.variantId.size() >= 1 && data.variantId.size() <= 128
         && data.mainDesignId is string && data.mainDesignId.size() >= 1 && data.mainDesignId.size() <= 128
-        && data.dataUrl is string
-        && data.dataUrl.size() >= 20
-        && data.dataUrl.size() <= 920000
-        && data.dataUrl.matches('^data:image/(jpeg|webp|png);base64,.*$')
+        && (!('dataUrl' in data) || (
+          data.dataUrl is string
+          && data.dataUrl.size() >= 20
+          && data.dataUrl.size() <= 920000
+          && data.dataUrl.matches('^data:image/(jpeg|webp|png);base64,.*$')
+        ))
+        && (!('imageUrl' in data) || isValidCloudinaryUrl(data.imageUrl))
+        && (!('cloudinaryPublicId' in data) || isValidCloudinaryPublicId(data.cloudinaryPublicId))
         && data.mimeType in ['image/jpeg', 'image/webp', 'image/png']
-        && data.width is number && data.width >= 0 && data.width <= 10000
-        && data.height is number && data.height >= 0 && data.height <= 10000
-        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 1000000
+        && data.width is number && data.width >= 0 && data.width <= 12000
+        && data.height is number && data.height >= 0 && data.height <= 12000
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 20000000
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100
         && isOptionalString(data, 'watermarkedCode', 40)
         && data.fileName is string && data.fileName.size() <= 160

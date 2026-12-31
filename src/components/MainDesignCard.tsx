@@ -4,6 +4,7 @@ import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import { formatPrice } from '../utils/imageUtils';
 import { getDisplayAltText } from '../utils/seo';
+import { hasPhotoMedia } from '../utils/cloudinary';
 import { BlobImage } from './BlobImage';
 
 interface MainDesignCardProps {
@@ -29,7 +30,7 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
       const explicit = group.variants.find((v) => v.id === group.coverVariantId);
       if (explicit) return explicit;
     }
-    return group.variants.find((v) => Boolean(v.coverPhoto?.blob)) ?? group.variants[0] ?? null;
+    return group.variants.find((v) => hasPhotoMedia(v.coverPhoto)) ?? group.variants[0] ?? null;
   }, [group.coverVariantId, group.variants]);
 
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
@@ -87,6 +88,8 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
       >
         <BlobImage
           blob={activeVariant?.coverPhoto?.blob}
+          src={activeVariant?.coverPhoto?.imageUrl}
+          maxWidth={800}
           alt={getDisplayAltText(group, activeVariant ?? undefined)}
           colorHex={activeVariant?.colorHex}
           label={activeVariant?.colorName ?? group.mainDesignCode}

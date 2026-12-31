@@ -1,4 +1,5 @@
 import type { MainDesign, VariantWithDetails } from '../types/catalogue';
+import { hasPhotoMedia } from './cloudinary';
 
 function getEffectivePrice(v: VariantWithDetails): number {
   return v.price ?? v.mainDesign.price ?? 0;
@@ -20,7 +21,7 @@ function scoreVariantSimilarity(
   }
 
   // Always prefer products that have a photo
-  if (candidate.coverPhoto?.blob) {
+  if (hasPhotoMedia(candidate.coverPhoto)) {
     score += 20;
   }
 
@@ -159,8 +160,8 @@ export function getHomeSuggestedVariants(
 
   // Prefer variants with photos & prices, grouped by category for variety
   const sorted = [...allVariants].sort((a, b) => {
-    const scoreA = (a.coverPhoto?.blob ? 2 : 0) + (getEffectivePrice(a) > 0 ? 1 : 0);
-    const scoreB = (b.coverPhoto?.blob ? 2 : 0) + (getEffectivePrice(b) > 0 ? 1 : 0);
+    const scoreA = (hasPhotoMedia(a.coverPhoto) ? 2 : 0) + (getEffectivePrice(a) > 0 ? 1 : 0);
+    const scoreB = (hasPhotoMedia(b.coverPhoto) ? 2 : 0) + (getEffectivePrice(b) > 0 ? 1 : 0);
     if (scoreB !== scoreA) return scoreB - scoreA;
     // Slight variety order vs pure newest-first
     return b.mainDesign.updatedAt.localeCompare(a.mainDesign.updatedAt);

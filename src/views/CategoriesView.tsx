@@ -12,6 +12,7 @@ import {
   getCategoryDisplayLabel,
   type CategoryDefinition,
 } from '../utils/categories';
+import { hasPhotoMedia } from '../utils/cloudinary';
 import { formatPrice } from '../utils/imageUtils';
 import { BlobImage } from '../components/BlobImage';
 
@@ -35,9 +36,9 @@ const UNCATEGORIZED_KEY = '__UNCATEGORIZED__';
 function getGroupCoverPhoto(group: MainDesignWithDetails) {
   if (group.coverVariantId) {
     const match = group.variants.find((v) => v.id === group.coverVariantId);
-    if (match?.coverPhoto?.blob) return match;
+    if (hasPhotoMedia(match?.coverPhoto)) return match;
   }
-  return group.variants.find((v) => Boolean(v.coverPhoto?.blob)) ?? group.variants[0] ?? null;
+  return group.variants.find((v) => hasPhotoMedia(v.coverPhoto)) ?? group.variants[0] ?? null;
 }
 
 export const CategoriesView: React.FC<CategoriesViewProps> = ({
@@ -147,7 +148,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
           const catKey = cat.name.toLowerCase();
           const isActive = selectedKey === catKey;
           const catGroups = groupsByCat.get(catKey) ?? [];
-          const coverVariant = catGroups.map(getGroupCoverPhoto).find((v) => Boolean(v?.coverPhoto?.blob));
+          const coverVariant = catGroups.map(getGroupCoverPhoto).find((v) => hasPhotoMedia(v?.coverPhoto));
           return (
             <button
               key={cat.name}
@@ -167,9 +168,11 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                   borderColor: isActive ? '#1D2B4F' : '#E4E5EB',
                 }}
               >
-                {coverVariant?.coverPhoto?.blob ? (
+                {hasPhotoMedia(coverVariant?.coverPhoto) ? (
                   <BlobImage
-                    blob={coverVariant.coverPhoto.blob}
+                    blob={coverVariant?.coverPhoto?.blob}
+                    src={coverVariant?.coverPhoto?.imageUrl}
+                    maxWidth={240}
                     alt={cat.name}
                     className="h-full w-full"
                     imgClassName="h-full w-full object-cover"
@@ -276,7 +279,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                 const catGroups = groupsByCat.get(cat.name.toLowerCase()) ?? [];
                 const coverVariant = catGroups
                   .map(getGroupCoverPhoto)
-                  .find((v) => Boolean(v?.coverPhoto?.blob));
+                  .find((v) => hasPhotoMedia(v?.coverPhoto));
                 return (
                   <button
                     key={cat.name}
@@ -288,9 +291,11 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                       className="relative h-[74px] w-[74px] sm:h-[86px] sm:w-[86px] rounded-full overflow-hidden flex items-center justify-center border border-[#EAECEF] transition-transform group-active:scale-95"
                       style={{ backgroundColor: cat.tint }}
                     >
-                      {coverVariant?.coverPhoto?.blob ? (
+                      {hasPhotoMedia(coverVariant?.coverPhoto) ? (
                         <BlobImage
-                          blob={coverVariant.coverPhoto.blob}
+                          blob={coverVariant?.coverPhoto?.blob}
+                          src={coverVariant?.coverPhoto?.imageUrl}
+                          maxWidth={240}
                           alt={cat.name}
                           className="h-full w-full"
                           imgClassName="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
@@ -463,6 +468,8 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                         <div className="relative h-[76px] w-[76px] sm:h-[88px] sm:w-[88px] rounded-full overflow-hidden border border-[#E4E5EB] bg-[#EFEFF3] transition-transform group-active:scale-95">
                           <BlobImage
                             blob={cover?.coverPhoto?.blob}
+                            src={cover?.coverPhoto?.imageUrl}
+                            maxWidth={240}
                             alt={displayLabel}
                             colorHex={cover?.colorHex}
                             label={displayLabel}

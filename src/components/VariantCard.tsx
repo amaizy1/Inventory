@@ -38,6 +38,8 @@ export const VariantCard: React.FC<VariantCardProps> = ({
         <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#F2F2F5]">
           <BlobImage
             blob={variant.coverPhoto?.blob}
+            src={variant.coverPhoto?.imageUrl}
+            maxWidth={800}
             alt={getDisplayAltText(variant.mainDesign, variant)}
             colorHex={variant.colorHex}
             label={variant.colorName}

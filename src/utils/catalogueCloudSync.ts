@@ -1,13 +1,14 @@
 import {
-  collection,
-  deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
   serverTimestamp,
   setDoc,
   where,
+  collection,
+  deleteDoc,
 } from 'firebase/firestore';
 import { db, getCustomCategories, getSellerSettings } from '../db/catalogueDb';
 import {
@@ -23,8 +24,20 @@ import type {
   MainDesign,
   ProductSeoData,
 } from '../types/catalogue';
-import { getPhotoBlob } from './imageUtils';
+import {
+  compressImageFile,
+  getOriginalPhotoBlob,
+  getPhotoBlob,
+  stampDesignNumberOnImage,
+} from './imageUtils';
 import { isOwnerCloudUser, pushPublicStoreConfig } from './cloudSync';
+import {
+  checkCloudinaryStatus,
+  deletePhotoFromCloudinary,
+  isSafeCloudinaryUrl,
+  isValidCloudinaryPublicId,
+  uploadPhotoToCloudinary,
+} from './cloudinary';
 import { cleanProductSeo } from './seo';
 
 const DESIGNS_COL = 'catalogue_designs';
@@ -206,23 +219,101 @@ async function uploadMainDesignDoc(m: MainDesign): Promise<void> {
   await setDoc(doc(firestoreDb, DESIGNS_COL, id), payload);
 }
 
+const CLOUDINARY_MAX_UPLOAD_BYTES = 9.5 * 1024 * 1024;
+
+async function prepareFullQualityBlobForCloudinary(p: DesignPhoto): Promise<Blob | null> {
+  const origMeta = getOriginalPhotoBlob(p);
+  const original = origMeta?.blob ?? null;
+  const current = getPhotoBlob(p);
+  let candidate: Blob | null = null;
+
+  if (original && p.watermarkedCode?.trim()) {
+    try {
+      const origMime = origMeta?.mimeType || original.type;
+      const stamped = await stampDesignNumberOnImage(original, p.watermarkedCode, {
+        mimeType: origMime === 'image/png' ? 'image/png' : 'image/jpeg',
+        quality: 0.95,
+      });
+      candidate = stamped.blob;
+    } catch {
+      candidate = current ?? original;
+    }
+  } else {
+    candidate = original ?? current;
+  }
+
+  if (!candidate) return null;
+  if (candidate.size > CLOUDINARY_MAX_UPLOAD_BYTES) {
+    try {
+      const resized = await compressImageFile(candidate, 2400);
+      return resized.blob;
+    } catch {
+      return candidate;
+    }
+  }
+  return candidate;
+}
+
 async function uploadVariantWithPhotos(
   v: DesignVariant,
   photos: DesignPhoto[],
+  useCloudinary: boolean,
 ): Promise<{ photosUploaded: number }> {
   const vid = sanitizeId(v.id);
   const mainId = sanitizeId(v.mainDesignId);
   const sorted = [...photos].sort((a, b) => a.sortOrder - b.sortOrder).slice(0, 20);
 
   let coverThumbDataUrl: string | undefined;
+  let coverImageUrl: string | undefined;
+  let coverPublicId: string | undefined;
   const uploadedPhotoIds: string[] = [];
   let photosUploaded = 0;
 
   for (let i = 0; i < sorted.length; i++) {
     const p = sorted[i];
+    const pid = sanitizeId(p.id);
+
+    if (useCloudinary) {
+      const fullBlob = await prepareFullQualityBlobForCloudinary(p);
+      if (!fullBlob) continue;
+
+      const uploaded = await uploadPhotoToCloudinary({
+        photoId: pid,
+        blob: fullBlob,
+        fileName: clampStr(p.fileName || `${vid}_${i + 1}.jpg`, 160),
+      });
+
+      if (i === 0) {
+        coverImageUrl = uploaded.secureUrl;
+        coverPublicId = uploaded.publicId;
+      }
+
+      const photoPayload: Record<string, unknown> = {
+        variantId: vid,
+        mainDesignId: mainId,
+        imageUrl: uploaded.secureUrl,
+        cloudinaryPublicId: uploaded.publicId,
+        mimeType: uploaded.mimeType,
+        width: Math.max(0, Math.min(12_000, uploaded.width || p.width || 0)),
+        height: Math.max(0, Math.min(12_000, uploaded.height || p.height || 0)),
+        sizeBytes: Math.max(0, Math.min(20_000_000, uploaded.bytes)),
+        sortOrder: Math.max(0, Math.min(100, i)),
+        fileName: clampStr(p.fileName || `${vid}_${i + 1}.jpg`, 160),
+        createdAt: clampStr(p.createdAt || new Date().toISOString(), 40),
+        syncedAt: serverTimestamp(),
+      };
+      if (p.watermarkedCode?.trim()) {
+        photoPayload.watermarkedCode = clampStr(p.watermarkedCode, 40);
+      }
+
+      await setDoc(doc(firestoreDb, PHOTOS_COL, pid), photoPayload);
+      uploadedPhotoIds.push(pid);
+      photosUploaded += 1;
+      continue;
+    }
+
     const blob = getPhotoBlob(p);
     if (!blob) continue;
-    const pid = sanitizeId(p.id);
 
     if (i === 0) {
       try {
@@ -239,9 +330,9 @@ async function uploadVariantWithPhotos(
       mainDesignId: mainId,
       dataUrl: full.dataUrl,
       mimeType: full.mimeType,
-      width: Math.max(0, Math.min(10_000, Math.round(full.width))),
-      height: Math.max(0, Math.min(10_000, Math.round(full.height))),
-      sizeBytes: Math.max(0, Math.min(1_000_000, Math.round(full.sizeBytes))),
+      width: Math.max(0, Math.min(12_000, Math.round(full.width))),
+      height: Math.max(0, Math.min(12_000, Math.round(full.height))),
+      sizeBytes: Math.max(0, Math.min(20_000_000, Math.round(full.sizeBytes))),
       sortOrder: Math.max(0, Math.min(100, i)),
       fileName: clampStr(p.fileName || `${vid}_${i + 1}.webp`, 160),
       createdAt: clampStr(p.createdAt || new Date().toISOString(), 40),
@@ -271,6 +362,8 @@ async function uploadVariantWithPhotos(
   if (typeof v.price === 'number' && Number.isFinite(v.price) && v.price >= 0) {
     varPayload.price = Math.min(10_000_000, v.price);
   }
+  if (coverImageUrl) varPayload.coverImageUrl = coverImageUrl;
+  if (coverPublicId) varPayload.coverPublicId = coverPublicId;
   if (coverThumbDataUrl) varPayload.coverThumbDataUrl = coverThumbDataUrl;
 
   await setDoc(doc(firestoreDb, VARIANTS_COL, vid), varPayload);
@@ -308,6 +401,7 @@ export async function publishFullCatalogueToCloud(
 
   onProgress?.('Syncing store settings & categories...');
   await pushPublicStoreConfig(settings, customCategories);
+  const useCloudinary = await checkCloudinaryStatus(true);
 
   const photosByVariant = new Map<string, DesignPhoto[]>();
   for (const p of photos) {
@@ -335,9 +429,15 @@ export async function publishFullCatalogueToCloud(
   let photosSynced = 0;
   for (let i = 0; i < variants.length; i++) {
     const v = variants[i];
-    onProgress?.(`Uploading design ${i + 1}/${variants.length} (${v.designNumber})...`);
+    onProgress?.(
+      `${useCloudinary ? 'Uploading HD photo' : 'Uploading design'} ${i + 1}/${variants.length} (${v.designNumber})...`,
+    );
     try {
-      const res = await uploadVariantWithPhotos(v, photosByVariant.get(v.id) ?? []);
+      const res = await uploadVariantWithPhotos(
+        v,
+        photosByVariant.get(v.id) ?? [],
+        useCloudinary,
+      );
       variantsSynced += 1;
       photosSynced += res.photosUploaded;
     } catch (err) {
@@ -345,7 +445,7 @@ export async function publishFullCatalogueToCloud(
     }
   }
 
-  // Prune stale cloud docs that were deleted locally
+  // Prune stale cloud docs (and Cloudinary assets) that were deleted locally
   onProgress?.('Cleaning up removed products...');
   let deletedCount = 0;
   try {
@@ -356,6 +456,10 @@ export async function publishFullCatalogueToCloud(
     ]);
     for (const d of cloudPhotosSnap.docs) {
       if (!localPhotoIds.has(d.id)) {
+        const pd = d.data() as Record<string, unknown>;
+        if (typeof pd.cloudinaryPublicId === 'string' && isValidCloudinaryPublicId(pd.cloudinaryPublicId)) {
+          await deletePhotoFromCloudinary(pd.cloudinaryPublicId);
+        }
         await deleteDoc(doc(firestoreDb, PHOTOS_COL, d.id));
         deletedCount += 1;
       }
@@ -392,11 +496,12 @@ export async function syncSingleMainDesignToCloud(mainDesignId: string): Promise
   if (!isOwnerCloudUser(firebaseAuth.currentUser)) return;
   const main = await db.mainDesigns.get(mainDesignId);
   if (!main) return;
+  const useCloudinary = await checkCloudinaryStatus();
   await uploadMainDesignDoc(main);
   const vars = await db.variants.where('mainDesignId').equals(mainDesignId).toArray();
   for (const v of vars) {
     const photos = await db.photos.where('variantId').equals(v.id).toArray();
-    await uploadVariantWithPhotos(v, photos);
+    await uploadVariantWithPhotos(v, photos, useCloudinary);
   }
 }
 
@@ -404,10 +509,11 @@ export async function syncSingleVariantToCloud(variantId: string): Promise<void>
   if (!isOwnerCloudUser(firebaseAuth.currentUser)) return;
   const v = await db.variants.get(variantId);
   if (!v) return;
+  const useCloudinary = await checkCloudinaryStatus();
   const main = await db.mainDesigns.get(v.mainDesignId);
   if (main) await uploadMainDesignDoc(main);
   const photos = await db.photos.where('variantId').equals(variantId).toArray();
-  await uploadVariantWithPhotos(v, photos);
+  await uploadVariantWithPhotos(v, photos, useCloudinary);
 }
 
 export async function deleteCloudMainDesign(mainDesignId: string): Promise<void> {
@@ -417,7 +523,13 @@ export async function deleteCloudMainDesign(mainDesignId: string): Promise<void>
     getDocs(query(collection(firestoreDb, VARIANTS_COL), where('mainDesignId', '==', mid))),
     getDocs(query(collection(firestoreDb, PHOTOS_COL), where('mainDesignId', '==', mid))),
   ]);
-  for (const p of photosSnap.docs) await deleteDoc(doc(firestoreDb, PHOTOS_COL, p.id));
+  for (const p of photosSnap.docs) {
+    const pd = p.data() as Record<string, unknown>;
+    if (typeof pd.cloudinaryPublicId === 'string' && isValidCloudinaryPublicId(pd.cloudinaryPublicId)) {
+      await deletePhotoFromCloudinary(pd.cloudinaryPublicId);
+    }
+    await deleteDoc(doc(firestoreDb, PHOTOS_COL, p.id));
+  }
   for (const v of varsSnap.docs) {
     variantPhotosCache.delete(v.id);
     await deleteDoc(doc(firestoreDb, VARIANTS_COL, v.id));
@@ -431,14 +543,32 @@ export async function deleteCloudVariant(variantId: string): Promise<void> {
   const photosSnap = await getDocs(
     query(collection(firestoreDb, PHOTOS_COL), where('variantId', '==', vid)),
   );
-  for (const p of photosSnap.docs) await deleteDoc(doc(firestoreDb, PHOTOS_COL, p.id));
+  for (const p of photosSnap.docs) {
+    const pd = p.data() as Record<string, unknown>;
+    if (typeof pd.cloudinaryPublicId === 'string' && isValidCloudinaryPublicId(pd.cloudinaryPublicId)) {
+      await deletePhotoFromCloudinary(pd.cloudinaryPublicId);
+    }
+    await deleteDoc(doc(firestoreDb, PHOTOS_COL, p.id));
+  }
   variantPhotosCache.delete(vid);
   await deleteDoc(doc(firestoreDb, VARIANTS_COL, vid));
 }
 
 export async function deleteCloudPhoto(photoId: string): Promise<void> {
   if (!isOwnerCloudUser(firebaseAuth.currentUser)) return;
-  await deleteDoc(doc(firestoreDb, PHOTOS_COL, sanitizeId(photoId)));
+  const pid = sanitizeId(photoId);
+  try {
+    const snap = await getDoc(doc(firestoreDb, PHOTOS_COL, pid));
+    if (snap.exists()) {
+      const pd = snap.data() as Record<string, unknown>;
+      if (typeof pd.cloudinaryPublicId === 'string' && isValidCloudinaryPublicId(pd.cloudinaryPublicId)) {
+        await deletePhotoFromCloudinary(pd.cloudinaryPublicId);
+      }
+    }
+  } catch {
+    // Non-fatal lookup
+  }
+  await deleteDoc(doc(firestoreDb, PHOTOS_COL, pid));
   variantPhotosCache.clear();
 }
 
@@ -511,11 +641,33 @@ export async function fetchCloudStorefront(): Promise<CloudStorefrontData> {
       updatedAt,
     });
 
-    if (typeof d.coverThumbDataUrl === 'string' && d.coverThumbDataUrl.startsWith('data:image/')) {
+    const photoIds = Array.isArray(d.photoIds) ? d.photoIds : [];
+    const firstPid =
+      typeof photoIds[0] === 'string' && photoIds[0] ? photoIds[0] : `thumb-${snap.id}`;
+
+    if (typeof d.coverImageUrl === 'string' && isSafeCloudinaryUrl(d.coverImageUrl)) {
+      coverPhotos.push({
+        id: firstPid,
+        variantId: snap.id,
+        mainDesignId,
+        imageUrl: d.coverImageUrl.trim(),
+        cloudinaryPublicId:
+          typeof d.coverPublicId === 'string' ? d.coverPublicId.trim() : undefined,
+        mimeType: 'image/jpeg',
+        fileName: `${shareCode || designNumber}_cover.jpg`,
+        sizeBytes: 0,
+        width: 0,
+        height: 0,
+        sortOrder: 0,
+        watermarkedCode: shareCode,
+        createdAt,
+      });
+    } else if (
+      typeof d.coverThumbDataUrl === 'string' &&
+      d.coverThumbDataUrl.startsWith('data:image/')
+    ) {
       const decoded = dataUrlToBytesAndBlob(d.coverThumbDataUrl);
       if (decoded) {
-        const photoIds = Array.isArray(d.photoIds) ? d.photoIds : [];
-        const firstPid = typeof photoIds[0] === 'string' && photoIds[0] ? photoIds[0] : `thumb-${snap.id}`;
         coverPhotos.push({
           id: firstPid,
           variantId: snap.id,
@@ -558,6 +710,27 @@ export async function fetchCloudVariantPhotos(variantId: string): Promise<Design
   const photos: DesignPhoto[] = [];
   for (const docSnap of snap.docs) {
     const d = docSnap.data() as Record<string, unknown>;
+    if (typeof d.imageUrl === 'string' && isSafeCloudinaryUrl(d.imageUrl)) {
+      photos.push({
+        id: docSnap.id,
+        variantId: typeof d.variantId === 'string' ? d.variantId : vid,
+        mainDesignId: typeof d.mainDesignId === 'string' ? d.mainDesignId : '',
+        imageUrl: d.imageUrl.trim(),
+        cloudinaryPublicId:
+          typeof d.cloudinaryPublicId === 'string' ? d.cloudinaryPublicId.trim() : undefined,
+        mimeType: typeof d.mimeType === 'string' ? d.mimeType : 'image/jpeg',
+        fileName: typeof d.fileName === 'string' ? d.fileName : `${docSnap.id}.jpg`,
+        sizeBytes: typeof d.sizeBytes === 'number' ? d.sizeBytes : 0,
+        width: typeof d.width === 'number' ? d.width : 0,
+        height: typeof d.height === 'number' ? d.height : 0,
+        sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : 0,
+        watermarkedCode:
+          typeof d.watermarkedCode === 'string' ? d.watermarkedCode : undefined,
+        createdAt: typeof d.createdAt === 'string' ? d.createdAt : new Date().toISOString(),
+      });
+      continue;
+    }
+
     if (typeof d.dataUrl !== 'string') continue;
     const decoded = dataUrlToBytesAndBlob(d.dataUrl);
     if (!decoded) continue;
@@ -644,6 +817,28 @@ export async function fetchCloudPhotoForOrderLink(
         const photos = await fetchCloudVariantPhotos(matchedDoc.id);
         if (photos[0]) {
           return { photo: photos[0], variantId: matchedDoc.id, mainDesignId };
+        }
+        if (typeof d.coverImageUrl === 'string' && isSafeCloudinaryUrl(d.coverImageUrl)) {
+          return {
+            variantId: matchedDoc.id,
+            mainDesignId,
+            photo: {
+              id: `thumb-${matchedDoc.id}`,
+              variantId: matchedDoc.id,
+              mainDesignId,
+              imageUrl: d.coverImageUrl.trim(),
+              cloudinaryPublicId:
+                typeof d.coverPublicId === 'string' ? d.coverPublicId.trim() : undefined,
+              mimeType: 'image/jpeg',
+              fileName: `${cleanPrint}.jpg`,
+              sizeBytes: 0,
+              width: 0,
+              height: 0,
+              sortOrder: 0,
+              watermarkedCode: cleanPrint,
+              createdAt: new Date().toISOString(),
+            },
+          };
         }
         if (typeof d.coverThumbDataUrl === 'string') {
           const decoded = dataUrlToBytesAndBlob(d.coverThumbDataUrl);

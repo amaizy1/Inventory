@@ -12,6 +12,7 @@ import {
 import { updateMainDesignSeo } from '../db/catalogueDb';
 import { syncMainDesignDocOnlyToCloud } from '../utils/catalogueCloudSync';
 import type { MainDesignWithDetails } from '../types/catalogue';
+import { hasPhotoMedia } from '../utils/cloudinary';
 import {
   cleanProductSeo,
   computeSeoDashboardStats,
@@ -429,7 +430,7 @@ export const SeoDashboardSection: React.FC<SeoDashboardSectionProps> = ({
                   (group.coverVariantId
                     ? group.variants.find((v) => v.id === group.coverVariantId)
                     : undefined) ??
-                  group.variants.find((v) => Boolean(v.coverPhoto?.blob)) ??
+                  group.variants.find((v) => hasPhotoMedia(v.coverPhoto)) ??
                   group.variants[0];
                 const scoreCls =
                   result.score >= 80
@@ -452,6 +453,8 @@ export const SeoDashboardSection: React.FC<SeoDashboardSectionProps> = ({
                     <div className="h-12 w-10 rounded-lg overflow-hidden bg-[#EFEFF3] shrink-0">
                       <BlobImage
                         blob={coverVariant?.coverPhoto?.blob}
+                        src={coverVariant?.coverPhoto?.imageUrl}
+                        maxWidth={200}
                         alt={group.seo?.imageAlt || group.title || group.mainDesignCode}
                         colorHex={coverVariant?.colorHex}
                         className="h-full w-full"

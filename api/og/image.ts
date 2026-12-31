@@ -9,6 +9,30 @@ interface FirestoreProjectConfig {
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const DATA_URL_RE = /^data:(image\/(?:jpeg|webp|png));base64,([A-Za-z0-9+/=\r\n]+)$/;
+const CLOUDINARY_UPLOAD_RE = /^https:\/\/res\.cloudinary\.com\/[a-z0-9_-]+\/image\/upload\//i;
+
+function getCloudinaryOgUrl(raw: string, maxWidth = 1200): string | null {
+  const clean = raw.trim();
+  if (!CLOUDINARY_UPLOAD_RE.test(clean)) return null;
+  const marker = '/image/upload/';
+  const idx = clean.indexOf(marker);
+  if (idx === -1) return null;
+  const prefix = clean.slice(0, idx + marker.length);
+  const rest = clean.slice(idx + marker.length);
+  if (/^(?:f_|q_|w_|c_|dpr_)/.test(rest)) return clean;
+  return `${prefix}f_auto,q_auto:best,c_limit,w_${maxWidth}/${rest}`;
+}
+
+function redirectToCloudinary(res: ServerResponse, rawUrl: string): boolean {
+  const safeUrl = getCloudinaryOgUrl(rawUrl, 1200);
+  if (!safeUrl) return false;
+  res.statusCode = 302;
+  res.setHeader('Location', safeUrl);
+  res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.end();
+  return true;
+}
 
 let cachedConfig: FirestoreProjectConfig | null = null;
 
@@ -146,11 +170,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   // 1. Direct full-resolution photo lookup (if photoId passed)
   if (photoId) {
     const photoDoc = await fetchPublicDoc(cfg, `catalogue_photos/${encodeURIComponent(photoId)}`);
+    const cloudUrl = getStringField(photoDoc?.fields, 'imageUrl');
+    if (cloudUrl && redirectToCloudinary(res, cloudUrl)) return;
     const dataUrl = getStringField(photoDoc?.fields, 'dataUrl');
     if (dataUrl && sendDataUrlImage(res, dataUrl)) return;
   }
 
-  // 2. Variant lookup -> first full photo -> fallback to coverThumbDataUrl
+  // 2. Variant lookup -> first full photo -> fallback to coverImageUrl / coverThumbDataUrl
   if (variantId) {
     const variantDoc = await fetchPublicDoc(
       cfg,
@@ -162,9 +188,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         cfg,
         `catalogue_photos/${encodeURIComponent(firstPhotoId)}`,
       );
+      const cloudUrl = getStringField(photoDoc?.fields, 'imageUrl');
+      if (cloudUrl && redirectToCloudinary(res, cloudUrl)) return;
       const dataUrl = getStringField(photoDoc?.fields, 'dataUrl');
       if (dataUrl && sendDataUrlImage(res, dataUrl)) return;
     }
+    const coverImageUrl = getStringField(variantDoc?.fields, 'coverImageUrl');
+    if (coverImageUrl && redirectToCloudinary(res, coverImageUrl)) return;
     const thumbDataUrl = getStringField(variantDoc?.fields, 'coverThumbDataUrl');
     if (thumbDataUrl && sendDataUrlImage(res, thumbDataUrl)) return;
   }

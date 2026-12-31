@@ -8,6 +8,9 @@ import ogImageHandler from './api/og/image.ts';
 import ogShareHandler from './api/og/share.ts';
 import sitemapHandler from './api/seo/sitemap.ts';
 import robotsHandler from './api/seo/robots.ts';
+import mediaStatusHandler from './api/media/status.ts';
+import mediaSignUploadHandler from './api/media/sign-upload.ts';
+import mediaDeleteHandler from './api/media/delete.ts';
 
 dotenv.config();
 
@@ -227,6 +230,16 @@ async function startServer() {
   });
   app.get('/api/og/share', (req: Request, res: Response) => {
     void ogShareHandler(req, res);
+  });
+  // Cloudinary media storage endpoints (signing & delete strictly require verified owner Google sign-in)
+  app.get('/api/media/status', (req: Request, res: Response) => {
+    mediaStatusHandler(req, res);
+  });
+  app.post('/api/media/sign-upload', (req: Request, res: Response) => {
+    void mediaSignUploadHandler(req, res);
+  });
+  app.post('/api/media/delete', (req: Request, res: Response) => {
+    void mediaDeleteHandler(req, res);
   });
   app.get('/share', (req: Request, res: Response) => {
     void ogShareHandler(req, res);

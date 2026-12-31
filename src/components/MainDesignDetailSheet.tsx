@@ -28,6 +28,7 @@ import type {
 } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import type { CategoryDefinition } from '../utils/categories';
+import { hasPhotoMedia } from '../utils/cloudinary';
 import { cleanProductSeo, getDisplayAltText, scoreProductSeo } from '../utils/seo';
 import { formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
 import { getSuggestedVariantsForMainDesign } from '../utils/recommendations';
@@ -442,7 +443,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                       group.coverVariantId &&
                       group.variants.some((item) => item.id === group.coverVariantId)
                         ? group.coverVariantId
-                        : (group.variants.find((item) => Boolean(item.coverPhoto?.blob))?.id ??
+                        : (group.variants.find((item) => hasPhotoMedia(item.coverPhoto))?.id ??
                           group.variants[0]?.id);
                     return group.variants.map((v) => {
                       const isMainCover = v.id === effectiveCoverId;
@@ -459,6 +460,8 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                             <div className="aspect-[3/4] w-full bg-[#EFEFF3]">
                               <BlobImage
                                 blob={v.coverPhoto?.blob}
+                                src={v.coverPhoto?.imageUrl}
+                                maxWidth={800}
                                 alt={getDisplayAltText(group, v)}
                                 colorHex={v.colorHex}
                                 label={v.colorName}
@@ -588,7 +591,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
               (group.coverVariantId
                 ? group.variants.find((item) => item.id === group.coverVariantId)
                 : undefined) ??
-              group.variants.find((item) => Boolean(item.coverPhoto?.blob)) ??
+              group.variants.find((item) => hasPhotoMedia(item.coverPhoto)) ??
               group.variants[0];
             if (!coverVariant) return null;
             const displayPrice = formatPrice(coverVariant.price ?? group.price);

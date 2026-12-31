@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { DesignPhoto } from '../types/catalogue';
 import { useBlobUrl } from '../hooks/useBlobUrl';
+import { fetchDesignPhotoBlob, getCloudinaryDeliveryUrl } from '../utils/cloudinary';
 import {
   ensureWatermarkedBlob,
   formatWatermarkCode,
@@ -60,7 +61,10 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   const lastTapRef = useRef<number>(0);
 
   const activePhoto = photos[index];
-  const activeUrl = useBlobUrl(activePhoto?.blob);
+  const activeUrl = useBlobUrl(
+    activePhoto?.blob,
+    getCloudinaryDeliveryUrl(activePhoto?.imageUrl, 2000),
+  );
 
   const resetTransform = () => {
     setScale(1);
@@ -217,7 +221,9 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   const handleDownload = async () => {
     if (!activePhoto) return;
     const tag = await getEffectiveCode();
-    const blob = await ensureWatermarkedBlob(activePhoto, tag);
+    const blob =
+      (await ensureWatermarkedBlob(activePhoto, tag)) ??
+      (await fetchDesignPhotoBlob(activePhoto));
     if (!blob) return;
     triggerBlobDownload(blob, buildFileName(tag));
   };
@@ -225,7 +231,9 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   const handleShare = async () => {
     if (!activePhoto) return;
     const tag = await getEffectiveCode();
-    const blob = await ensureWatermarkedBlob(activePhoto, tag);
+    const blob =
+      (await ensureWatermarkedBlob(activePhoto, tag)) ??
+      (await fetchDesignPhotoBlob(activePhoto));
     if (!blob) return;
     const fileName = buildFileName(tag);
     try {

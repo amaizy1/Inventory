@@ -10,6 +10,19 @@ interface FirestoreProjectConfig {
 const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HOST_RE = /^[a-zA-Z0-9.:-]+$/;
+const CLOUDINARY_UPLOAD_RE = /^https:\/\/res\.cloudinary\.com\/[a-z0-9_-]+\/image\/upload\//i;
+
+function getCloudinaryOgUrl(raw: string, maxWidth = 1200): string | null {
+  const clean = raw.trim();
+  if (!CLOUDINARY_UPLOAD_RE.test(clean)) return null;
+  const marker = '/image/upload/';
+  const idx = clean.indexOf(marker);
+  if (idx === -1) return null;
+  const prefix = clean.slice(0, idx + marker.length);
+  const rest = clean.slice(idx + marker.length);
+  if (/^(?:f_|q_|w_|c_|dpr_)/.test(rest)) return clean;
+  return `${prefix}f_auto,q_auto:best,c_limit,w_${maxWidth}/${rest}`;
+}
 
 let cachedConfig: FirestoreProjectConfig | null = null;
 
@@ -230,9 +243,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const imageTags: string[] = [];
       for (const v of dVariants) {
         if (imageTags.length >= 3) break;
+        const directCloudinaryUrl = getCloudinaryOgUrl(
+          getStringField(v.fields, 'coverImageUrl'),
+          1200,
+        );
         const firstPid = getFirstArrayString(v.fields, 'photoIds');
-        if (!firstPid || !ID_RE.test(firstPid)) continue;
-        const imgUrl = `${origin}/api/og/image?v=${encodeURIComponent(v.id)}&p=${encodeURIComponent(firstPid)}`;
+        let imgUrl = directCloudinaryUrl || '';
+        if (!imgUrl) {
+          if (!firstPid || !ID_RE.test(firstPid)) continue;
+          imgUrl = `${origin}/api/og/image?v=${encodeURIComponent(v.id)}&p=${encodeURIComponent(firstPid)}`;
+        }
         const colorName = getStringField(v.fields, 'colorName').trim();
         const imgTitle = [title, colorName].filter(Boolean).join(' - ');
         imageTags.push(

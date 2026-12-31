@@ -1,9 +1,12 @@
 import React from 'react';
 import { Shirt } from 'lucide-react';
 import { useBlobUrl } from '../hooks/useBlobUrl';
+import { getCloudinaryDeliveryUrl, isSafeCloudinaryUrl } from '../utils/cloudinary';
 
 interface BlobImageProps {
   blob: Blob | null | undefined;
+  src?: string | null;
+  maxWidth?: number;
   alt: string;
   colorHex?: string;
   className?: string;
@@ -13,13 +16,18 @@ interface BlobImageProps {
 
 export const BlobImage: React.FC<BlobImageProps> = ({
   blob,
+  src,
+  maxWidth,
   alt,
   colorHex = '#E4E5EB',
   className = '',
   imgClassName = 'h-full w-full object-cover',
   label,
 }) => {
-  const url = useBlobUrl(blob);
+  const optimizedSrc = isSafeCloudinaryUrl(src)
+    ? getCloudinaryDeliveryUrl(src, maxWidth)
+    : undefined;
+  const url = useBlobUrl(blob, optimizedSrc);
 
   if (!url) {
     return (

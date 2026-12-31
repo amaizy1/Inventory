@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ensureVariantShareCode } from '../db/catalogueDb';
 import type { SellerSettings, VariantWithDetails } from '../types/catalogue';
+import { fetchDesignPhotoBlob } from '../utils/cloudinary';
 import {
   formatBytes,
   formatCurrencyPrice,
@@ -194,7 +195,20 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
   const prepareShareFile = async () => {
     if (!activePhoto) return null;
     const baseName = `${printNumber}_${variant.colorName || 'photo'}`;
-    return getShareReadyPhotoFile(activePhoto, printNumber, baseName, includePrintStamp);
+    const localPrepared = await getShareReadyPhotoFile(activePhoto, printNumber, baseName, includePrintStamp);
+    if (localPrepared) return localPrepared;
+    if (!activePhoto.blob && activePhoto.imageUrl) {
+      const remoteBlob = await fetchDesignPhotoBlob(activePhoto);
+      if (remoteBlob) {
+        return getShareReadyPhotoFile(
+          { ...activePhoto, blob: remoteBlob },
+          printNumber,
+          baseName,
+          includePrintStamp,
+        );
+      }
+    }
+    return null;
   };
 
   const handleShareFullPhoto = async (includeText: boolean) => {
@@ -391,6 +405,8 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
               {activePhoto ? (
                 <BlobImage
                   blob={originalMeta?.blob ?? activePhoto.blob}
+                  src={activePhoto.imageUrl}
+                  maxWidth={1200}
                   alt={`${productName} - ${printNumber}`}
                   colorHex={variant.colorHex}
                   className="w-full flex items-center justify-center"
@@ -414,7 +430,13 @@ export const ShareProductSheet: React.FC<ShareProductSheetProps> = ({
                       idx === selectedPhotoIdx ? 'border-[#1D2B4F]' : 'border-transparent'
                     }`}
                   >
-                    <BlobImage blob={photo.blob} alt={`Photo ${idx + 1}`} className="h-full w-full" />
+                    <BlobImage
+                      blob={photo.blob}
+                      src={photo.imageUrl}
+                      maxWidth={200}
+                      alt={`Photo ${idx + 1}`}
+                      className="h-full w-full"
+                    />
                   </button>
                 ))}
               </div>

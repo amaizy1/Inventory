@@ -8,6 +8,7 @@ import type {
   MainDesignWithDetails,
   VariantWithDetails,
 } from '../types/catalogue';
+import { hasPhotoMedia } from '../utils/cloudinary';
 import { DEFAULT_HERO_POSTER } from '../utils/heroPoster';
 import { t } from '../utils/i18n';
 import { formatBytes } from '../utils/imageUtils';
@@ -35,6 +36,7 @@ interface StoryCircle {
   key: string;
   label: string;
   photoBlob?: Blob;
+  photoUrl?: string;
   colorHex?: string;
   onClick: () => void;
   isAccent?: boolean;
@@ -73,19 +75,20 @@ export const FashionStoreHero: React.FC<FashionStoreHeroProps> = ({
 
   const storyCircles = useMemo<StoryCircle[]>(() => {
     const items: StoryCircle[] = [];
-    const latestPhotoVariant = allVariants.find((v) => Boolean(v.coverPhoto?.blob));
+    const latestPhotoVariant = allVariants.find((v) => hasPhotoMedia(v.coverPhoto));
 
     // 1. New Arrivals circle
     items.push({
       key: '__new__',
       label: lang === 'hi' ? 'नए' : 'New',
       photoBlob: latestPhotoVariant?.coverPhoto?.blob,
+      photoUrl: latestPhotoVariant?.coverPhoto?.imageUrl,
       colorHex: latestPhotoVariant?.colorHex,
       onClick: onShopNow,
     });
 
     // 2. Dynamic real categories from live catalogue
-    const categoryMap = new Map<string, { count: number; blob?: Blob; hex?: string }>();
+    const categoryMap = new Map<string, { count: number; blob?: Blob; url?: string; hex?: string }>();
     for (const v of allVariants) {
       const cat = (v.mainDesign.category || '').trim();
       if (!cat) continue;
@@ -94,12 +97,14 @@ export const FashionStoreHero: React.FC<FashionStoreHeroProps> = ({
         categoryMap.set(cat, {
           count: 1,
           blob: v.coverPhoto?.blob,
+          url: v.coverPhoto?.imageUrl,
           hex: v.colorHex,
         });
       } else {
         existing.count += 1;
-        if (!existing.blob && v.coverPhoto?.blob) {
-          existing.blob = v.coverPhoto.blob;
+        if (!existing.blob && !existing.url && hasPhotoMedia(v.coverPhoto)) {
+          existing.blob = v.coverPhoto?.blob;
+          existing.url = v.coverPhoto?.imageUrl;
           existing.hex = v.colorHex;
         }
       }
@@ -114,6 +119,7 @@ export const FashionStoreHero: React.FC<FashionStoreHeroProps> = ({
         key: `cat:${catName}`,
         label: catName,
         photoBlob: meta.blob,
+        photoUrl: meta.url,
         colorHex: meta.hex,
         onClick: () => onSelectCategory(catName),
       });
@@ -131,6 +137,7 @@ export const FashionStoreHero: React.FC<FashionStoreHeroProps> = ({
           key: `var:${v.id}`,
           label: v.mainDesign.category?.trim() || cName,
           photoBlob: v.coverPhoto?.blob,
+          photoUrl: v.coverPhoto?.imageUrl,
           colorHex: v.colorHex,
           onClick: onShopNow,
         });
@@ -179,9 +186,11 @@ export const FashionStoreHero: React.FC<FashionStoreHeroProps> = ({
                   >
                     All
                   </span>
-                ) : item.photoBlob ? (
+                ) : item.photoBlob || item.photoUrl ? (
                   <BlobImage
                     blob={item.photoBlob}
+                    src={item.photoUrl}
+                    maxWidth={240}
                     alt={item.label}
                     colorHex={item.colorHex}
                     className="h-full w-full"

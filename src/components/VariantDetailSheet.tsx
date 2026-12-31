@@ -41,6 +41,7 @@ import {
   triggerBlobDownload,
 } from '../utils/imageUtils';
 import { getSuggestedVariantsForProduct } from '../utils/recommendations';
+import { fetchDesignPhotoBlob, hasPhotoMedia } from '../utils/cloudinary';
 import { getDisplayAltText } from '../utils/seo';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
@@ -285,6 +286,8 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
             <div className="relative aspect-[3/4] max-h-[68dvh] w-full rounded-2xl overflow-hidden bg-[#EFEFF3] border border-[#E4E5EB]">
               <BlobImage
                 blob={activePhoto?.blob}
+                src={activePhoto?.imageUrl}
+                maxWidth={1600}
                 alt={getDisplayAltText(variant.mainDesign, variant)}
                 colorHex={variant.colorHex}
                 label="No photos yet"
@@ -322,6 +325,8 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                     >
                       <BlobImage
                         blob={photo.blob}
+                        src={photo.imageUrl}
+                        maxWidth={200}
                         alt={`${getDisplayAltText(variant.mainDesign, variant)} – photo ${idx + 1}`}
                         className="h-full w-full"
                       />
@@ -375,7 +380,9 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                           ? variant.shareCode
                           : await ensureVariantShareCode(variant.id);
                       const tag = formatWatermarkCode(rawCode);
-                      const blob = await ensureWatermarkedBlob(activePhoto, tag);
+                      const blob =
+                        (await ensureWatermarkedBlob(activePhoto, tag)) ??
+                        (await fetchDesignPhotoBlob(activePhoto));
                       if (!blob) return;
                       const fileName = `${tag}_${variant.colorName.trim().replace(/\s+/g, '_')}.jpg`;
                       try {
@@ -418,7 +425,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                   variant.mainDesign.coverVariantId &&
                   siblingVariants.some((s) => s.id === variant.mainDesign.coverVariantId)
                     ? variant.mainDesign.coverVariantId
-                    : (siblingVariants.find((s) => Boolean(s.coverPhoto?.blob))?.id ??
+                    : (siblingVariants.find((s) => hasPhotoMedia(s.coverPhoto))?.id ??
                       siblingVariants[0]?.id);
                 const isMainCover = variant.id === effectiveMainCoverId;
                 return (
@@ -749,6 +756,8 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                         <div className="h-12 w-9 rounded-md overflow-hidden shrink-0 bg-[#F1F2F6]">
                           <BlobImage
                             blob={sib.coverPhoto?.blob}
+                            src={sib.coverPhoto?.imageUrl}
+                            maxWidth={200}
                             alt={sib.designNumber}
                             colorHex={sib.colorHex}
                             className="h-full w-full"

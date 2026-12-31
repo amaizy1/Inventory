@@ -26,6 +26,7 @@ import type {
   SellerSettings,
   VariantWithDetails,
 } from '../types/catalogue';
+import { fetchDesignPhotoBlob } from '../utils/cloudinary';
 import {
   formatCurrencyPrice,
   getShareReadyPhotoFile,
@@ -309,12 +310,23 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     }
     setSharingPhoto(true);
     try {
-      const prepared = await getShareReadyPhotoFile(
+      let prepared = await getShareReadyPhotoFile(
         photo,
         targetPrintNo,
         `${targetPrintNo}_${selectedColor || activeVariant.colorName}`,
         true,
       );
+      if (!prepared && !photo.blob && photo.imageUrl) {
+        const remoteBlob = await fetchDesignPhotoBlob(photo);
+        if (remoteBlob) {
+          prepared = await getShareReadyPhotoFile(
+            { ...photo, blob: remoteBlob },
+            targetPrintNo,
+            `${targetPrintNo}_${selectedColor || activeVariant.colorName}`,
+            true,
+          );
+        }
+      }
       if (!prepared) {
         openExternalLinkSafe(buildWhatsAppOrderUrl(activeSellerNumber, targetOrderMessage));
         return;
@@ -604,6 +616,8 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
             <div className="h-24 w-[72px] shrink-0 overflow-hidden rounded-xl bg-[#EFEFF3] border border-[#E4E5EB]">
               <BlobImage
                 blob={activeVariant.coverPhoto?.blob}
+                src={activeVariant.coverPhoto?.imageUrl}
+                maxWidth={240}
                 alt={productName}
                 colorHex={activeVariant.colorHex}
                 className="h-full w-full"

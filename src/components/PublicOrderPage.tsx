@@ -32,6 +32,7 @@ import {
   type CloudPublicStoreConfig,
 } from '../utils/cloudSync';
 import { fetchCloudPhotoForOrderLink } from '../utils/catalogueCloudSync';
+import { fetchDesignPhotoBlob, isSafeCloudinaryUrl } from '../utils/cloudinary';
 import { generateOrderCode, isValidEmail } from '../utils/orderTracking';
 import {
   buildOrderWhatsAppMessage,
@@ -240,6 +241,8 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
     return orig?.blob ?? getPhotoBlob(localPhoto);
   }, [localPhoto]);
 
+  const localDisplayUrl = isSafeCloudinaryUrl(localPhoto?.imageUrl) ? localPhoto.imageUrl : undefined;
+
   const sizeOptions = payload.s.length > 0 ? payload.s : [...SIZE_PRESETS];
   const currency = cloudConfig?.currency || payload.cu || localSettings?.currency || 'INR';
   const unitPrice = activeColor.p ?? payload.p ?? 0;
@@ -408,12 +411,23 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   const getOrderPhotoFile = async (): Promise<File | null> => {
     if (attachedPhotoFile) return attachedPhotoFile;
     if (localPhoto) {
-      const prepared = await getShareReadyPhotoFile(
+      let prepared = await getShareReadyPhotoFile(
         localPhoto,
         displayPrintNumber,
         `${displayPrintNumber}_${activeColor.n}`,
         true,
       );
+      if (!prepared && !localPhoto.blob && localPhoto.imageUrl) {
+        const remoteBlob = await fetchDesignPhotoBlob(localPhoto);
+        if (remoteBlob) {
+          prepared = await getShareReadyPhotoFile(
+            { ...localPhoto, blob: remoteBlob },
+            displayPrintNumber,
+            `${displayPrintNumber}_${activeColor.n}`,
+            true,
+          );
+        }
+      }
       return prepared?.file ?? null;
     }
     return null;
@@ -608,7 +622,7 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   };
 
   const whatsappUrl = buildWhatsAppOrderUrl(sellerWa, submittedMessage ?? orderMessage);
-  const hasAnyPhoto = Boolean(attachedPreviewUrl || localDisplayBlob);
+  const hasAnyPhoto = Boolean(attachedPreviewUrl || localDisplayBlob || localDisplayUrl);
 
   return (
     <div className="min-h-dvh bg-[#F4F5F8] text-[#14161A] pb-28">
@@ -650,10 +664,12 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
                 className="w-full max-h-[480px] object-contain"
               />
             </div>
-          ) : localDisplayBlob ? (
+          ) : localDisplayBlob || localDisplayUrl ? (
             <div className="bg-[#F1F2F6] flex items-center justify-center">
               <BlobImage
                 blob={localDisplayBlob}
+                src={localDisplayUrl}
+                maxWidth={1200}
                 alt={payload.n}
                 colorHex={activeColor.h}
                 className="w-full flex items-center justify-center"

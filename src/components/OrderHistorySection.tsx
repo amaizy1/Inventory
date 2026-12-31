@@ -318,6 +318,8 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                   <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#EFEFF3] border border-[#E4E5EB]">
                     <BlobImage
                       blob={liveVariant?.coverPhoto?.blob}
+                      src={liveVariant?.coverPhoto?.imageUrl}
+                      maxWidth={200}
                       alt={order.productName}
                       colorHex={liveVariant?.colorHex}
                       className="h-full w-full"
