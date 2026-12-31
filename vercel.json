@@ -1,5 +1,7 @@
 {
   "rewrites": [
+    { "source": "/sitemap.xml", "destination": "/api/seo/sitemap" },
+    { "source": "/robots.txt", "destination": "/api/seo/robots" },
     { "source": "/p/:code", "destination": "/api/og/share?code=:code" },
     { "source": "/share", "destination": "/api/og/share" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }

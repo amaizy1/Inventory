@@ -78,6 +78,25 @@
         "price": { "type": "number" },
         "coverVariantId": { "type": "string", "maxLength": 128 },
         "details": { "type": "object" },
+        "seo": {
+          "type": "object",
+          "properties": {
+            "metaTitle": { "type": "string", "maxLength": 120 },
+            "metaDescription": { "type": "string", "maxLength": 320 },
+            "focusKeyword": { "type": "string", "maxLength": 80 },
+            "secondaryKeywords": {
+              "type": "array",
+              "description": "Bounded list (max 15) of relevant secondary search keywords."
+            },
+            "slug": { "type": "string", "maxLength": 120, "pattern": "^[a-z0-9-]*$" },
+            "imageAlt": { "type": "string", "maxLength": 200 },
+            "tags": {
+              "type": "array",
+              "description": "Bounded list (max 20) of product taxonomy tags."
+            },
+            "updatedAt": { "type": "string", "maxLength": 40 }
+          }
+        },
         "createdAt": { "type": "string", "maxLength": 40 },
         "updatedAt": { "type": "string", "maxLength": 40 },
         "syncedAt": { "type": "string", "format": "date-time" }

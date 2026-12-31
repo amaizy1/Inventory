@@ -56,6 +56,17 @@ export interface GarmentDetails {
   dupattaColor?: string;
 }
 
+export interface ProductSeoData {
+  metaTitle?: string;
+  metaDescription?: string;
+  focusKeyword?: string;
+  secondaryKeywords?: string[];
+  slug?: string;
+  imageAlt?: string;
+  tags?: string[];
+  updatedAt?: string;
+}
+
 export interface MainDesign {
   id: string;
   mainDesignCode: string;
@@ -65,6 +76,7 @@ export interface MainDesign {
   price?: number;
   coverVariantId?: string;
   details?: GarmentDetails;
+  seo?: ProductSeoData;
   createdAt: string;
   updatedAt: string;
 }

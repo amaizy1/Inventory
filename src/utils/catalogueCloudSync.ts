@@ -21,9 +21,11 @@ import type {
   DesignVariant,
   GarmentDetails,
   MainDesign,
+  ProductSeoData,
 } from '../types/catalogue';
 import { getPhotoBlob } from './imageUtils';
 import { isOwnerCloudUser, pushPublicStoreConfig } from './cloudSync';
+import { cleanProductSeo } from './seo';
 
 const DESIGNS_COL = 'catalogue_designs';
 const VARIANTS_COL = 'catalogue_variants';
@@ -196,6 +198,8 @@ async function uploadMainDesignDoc(m: MainDesign): Promise<void> {
   if (m.coverVariantId?.trim()) payload.coverVariantId = sanitizeId(m.coverVariantId);
   const cleanDetails = sanitizeDetails(m.details);
   if (cleanDetails) payload.details = cleanDetails;
+  const cleanSeo = cleanProductSeo(m.seo);
+  if (cleanSeo) payload.seo = cleanSeo;
 
   await setDoc(doc(firestoreDb, DESIGNS_COL, id), payload);
 }
@@ -373,6 +377,14 @@ export async function publishFullCatalogueToCloud(
   return { designsSynced, variantsSynced, photosSynced, deletedCount };
 }
 
+/** Lightweight metadata-only sync (does not re-upload gallery photos). */
+export async function syncMainDesignDocOnlyToCloud(mainDesignId: string): Promise<void> {
+  if (!isOwnerCloudUser(firebaseAuth.currentUser)) return;
+  const main = await db.mainDesigns.get(mainDesignId);
+  if (!main) return;
+  await uploadMainDesignDoc(main);
+}
+
 /** Auto-sync helpers called quietly when owner edits while cloud is connected. */
 export async function syncSingleMainDesignToCloud(mainDesignId: string): Promise<void> {
   if (!isOwnerCloudUser(firebaseAuth.currentUser)) return;
@@ -462,6 +474,10 @@ export async function fetchCloudStorefront(): Promise<CloudStorefrontData> {
       details:
         d.details && typeof d.details === 'object'
           ? (d.details as GarmentDetails)
+          : undefined,
+      seo:
+        d.seo && typeof d.seo === 'object'
+          ? cleanProductSeo(d.seo as ProductSeoData)
           : undefined,
       createdAt: typeof d.createdAt === 'string' ? d.createdAt : new Date().toISOString(),
       updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date().toISOString(),

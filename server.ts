@@ -6,6 +6,8 @@ import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
 import ogImageHandler from './api/og/image.ts';
 import ogShareHandler from './api/og/share.ts';
+import sitemapHandler from './api/seo/sitemap.ts';
+import robotsHandler from './api/seo/robots.ts';
 
 dotenv.config();
 
@@ -229,6 +231,14 @@ async function startServer() {
   app.get('/share', (req: Request, res: Response) => {
     void ogShareHandler(req, res);
   });
+  // Public SEO sitemap & robots endpoints
+  app.get('/sitemap.xml', (req: Request, res: Response) => {
+    void sitemapHandler(req, res);
+  });
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    robotsHandler(req, res);
+  });
+
   app.get('/p/:code', (req: Request, res: Response) => {
     const code = typeof req.params.code === 'string' ? req.params.code : '';
     req.url = `/api/og/share?code=${encodeURIComponent(code)}`;

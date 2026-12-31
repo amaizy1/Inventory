@@ -3,6 +3,7 @@ import { Layers, Share2, ShoppingBag } from 'lucide-react';
 import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import { formatPrice } from '../utils/imageUtils';
+import { getDisplayAltText } from '../utils/seo';
 import { BlobImage } from './BlobImage';
 
 interface MainDesignCardProps {
@@ -81,7 +82,7 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
       >
         <BlobImage
           blob={activeVariant?.coverPhoto?.blob}
-          alt={`${displayNumber}${group.title ? ` - ${group.title}` : ''}`}
+          alt={getDisplayAltText(group, activeVariant ?? undefined)}
           colorHex={activeVariant?.colorHex}
           label={activeVariant?.colorName ?? group.mainDesignCode}
           className="h-full w-full"

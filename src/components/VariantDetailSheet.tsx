@@ -41,6 +41,7 @@ import {
   triggerBlobDownload,
 } from '../utils/imageUtils';
 import { getSuggestedVariantsForProduct } from '../utils/recommendations';
+import { getDisplayAltText } from '../utils/seo';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -284,7 +285,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
             <div className="relative aspect-[3/4] max-h-[68dvh] w-full rounded-2xl overflow-hidden bg-[#EFEFF3] border border-[#E4E5EB]">
               <BlobImage
                 blob={activePhoto?.blob}
-                alt={`Design ${variant.designNumber} ${variant.colorName}`}
+                alt={getDisplayAltText(variant.mainDesign, variant)}
                 colorHex={variant.colorHex}
                 label="No photos yet"
                 className="h-full w-full"
@@ -321,7 +322,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                     >
                       <BlobImage
                         blob={photo.blob}
-                        alt={`Thumbnail ${idx + 1}`}
+                        alt={`${getDisplayAltText(variant.mainDesign, variant)} – photo ${idx + 1}`}
                         className="h-full w-full"
                       />
                       {idx === 0 ? (

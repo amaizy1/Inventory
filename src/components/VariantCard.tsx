@@ -2,6 +2,7 @@ import React from 'react';
 import { Images, Share2, ShoppingBag } from 'lucide-react';
 import type { VariantWithDetails } from '../types/catalogue';
 import { formatPrice } from '../utils/imageUtils';
+import { getDisplayAltText } from '../utils/seo';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
 
@@ -33,7 +34,7 @@ export const VariantCard: React.FC<VariantCardProps> = ({
         <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#EFEFF3]">
           <BlobImage
             blob={variant.coverPhoto?.blob}
-            alt={`Design ${variant.designNumber} - ${variant.colorName}`}
+            alt={getDisplayAltText(variant.mainDesign, variant)}
             colorHex={variant.colorHex}
             label={variant.colorName}
             className="h-full w-full"

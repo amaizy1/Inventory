@@ -33,6 +33,7 @@ import type {
   CustomerInquiryRecord,
   HeroPosterConfig,
   LanguageMode,
+  MainDesignWithDetails,
   OrderRecord,
   SellerSettings,
   VariantWithDetails,
@@ -56,6 +57,7 @@ import { HeroPosterSettingsSection } from '../components/HeroPosterSettingsSecti
 import { OrderHistorySection } from '../components/OrderHistorySection';
 import { PaymentMethodsSettingsSection } from '../components/PaymentMethodsSettingsSection';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { SeoDashboardSection } from '../components/SeoDashboardSection';
 
 interface SettingsViewProps {
   mainDesignCount: number;
@@ -63,11 +65,13 @@ interface SettingsViewProps {
   photoCount: number;
   photoBytes: number;
   orders: OrderRecord[];
+  mainGroups?: MainDesignWithDetails[];
   variantById: Map<string, VariantWithDetails>;
   sellerWhatsapp: string;
   sellerSettings: SellerSettings;
   heroPoster?: HeroPosterConfig | null;
   onHeroPosterChange?: (next: HeroPosterConfig | null) => void;
+  onOpenMainDesign?: (mainDesignId: string) => void;
   onSellerWhatsappChange: (num: string) => void;
   onSellerSettingsChange: (next: SellerSettings) => void;
   lang: LanguageMode;
@@ -84,11 +88,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   photoCount,
   photoBytes,
   orders,
+  mainGroups = [],
   variantById,
   sellerWhatsapp,
   sellerSettings,
   heroPoster = null,
   onHeroPosterChange,
+  onOpenMainDesign,
   onSellerWhatsappChange,
   onSellerSettingsChange,
   lang,
@@ -522,6 +528,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         poster={heroPoster}
         cloudConnected={cloudConnected}
         onPosterChanged={(next) => onHeroPosterChange?.(next)}
+        onNotify={onNotify}
+      />
+
+      {/* SEO Product Listing Dashboard */}
+      <SeoDashboardSection
+        mainGroups={mainGroups}
+        storeName={sellerSettings.businessName}
+        cloudConnected={cloudConnected}
+        onOpenMainDesign={onOpenMainDesign}
         onNotify={onNotify}
       />
 

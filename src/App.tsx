@@ -38,6 +38,11 @@ import { loadLocalHeroPoster, subscribeCloudHeroPoster } from './utils/heroPoste
 import { t } from './utils/i18n';
 import { getPhotoBlob } from './utils/imageUtils';
 import { readOrderLinkFromHash, type PublicOrderLinkPayload } from './utils/shareUtils';
+import {
+  applyMainDesignSeoHead,
+  applyStoreSeoHead,
+  applyVariantSeoHead,
+} from './utils/seoHead';
 import { logoutFromServer } from './utils/adminAuth';
 import {
   fetchPublicStoreConfig,
@@ -639,9 +644,15 @@ export default function App() {
     if (!matched && target.p) {
       const needle = target.p.toLowerCase();
       const needleWithF = needle.startsWith('f-') ? needle : `f-${needle}`;
+      const trailingCodeMatch = /-(f-[a-z0-9]+)$/i.exec(needle);
+      const trailingCode = trailingCodeMatch ? trailingCodeMatch[1].toLowerCase() : '';
       matched =
         allVariants.find((item) => (item.shareCode || '').trim().toLowerCase() === needle) ||
         allVariants.find((item) => (item.shareCode || '').trim().toLowerCase() === needleWithF) ||
+        (trailingCode
+          ? allVariants.find((item) => (item.shareCode || '').trim().toLowerCase() === trailingCode)
+          : undefined) ||
+        allVariants.find((item) => (item.mainDesign.seo?.slug || '').trim().toLowerCase() === needle) ||
         allVariants.find((item) => (item.designNumber || '').trim().toLowerCase() === needle) ||
         variantById.get(target.p);
     }
@@ -671,6 +682,38 @@ export default function App() {
       }
     }
   }, [allVariants, variantById, publicOrderPayload]);
+
+  // Keep document title, meta tags, canonical URL, and Schema.org JSON-LD synced with active view
+  useEffect(() => {
+    if (publicOrderPayload) return;
+    if (activeVariant) {
+      applyVariantSeoHead({
+        variant: activeVariant,
+        storeName: effectiveSellerSettings.businessName,
+        currency: effectiveSellerSettings.currency,
+      });
+      return;
+    }
+    if (activeGroup) {
+      applyMainDesignSeoHead({
+        group: activeGroup,
+        storeName: effectiveSellerSettings.businessName,
+        currency: effectiveSellerSettings.currency,
+      });
+      return;
+    }
+    applyStoreSeoHead({
+      storeName: effectiveSellerSettings.businessName,
+      productCount: mainGroups.length,
+    });
+  }, [
+    publicOrderPayload,
+    activeVariant,
+    activeGroup,
+    effectiveSellerSettings.businessName,
+    effectiveSellerSettings.currency,
+    mainGroups.length,
+  ]);
 
   const categories = useMemo(() => {
     const usedCats = effectiveMainDesigns.map((m) => m.category ?? '').filter(Boolean);
@@ -1077,6 +1120,8 @@ export default function App() {
                 photoBytes={totalPhotoBytes}
                 orders={orders}
                 variantById={variantById}
+                mainGroups={mainGroups}
+                onOpenMainDesign={openMainDesignSheet}
                 sellerWhatsapp={sellerWhatsapp}
                 sellerSettings={sellerSettings}
                 heroPoster={heroPoster}
@@ -1186,8 +1231,10 @@ export default function App() {
       {/* Full-Height Main Design Detail View */}
       <MainDesignDetailSheet
         group={activeGroup}
+        allMainDesigns={mainGroups}
         allVariants={allVariants}
         categories={categories}
+        storeName={effectiveSellerSettings.businessName}
         lang={lang}
         isLoggedIn={isLoggedIn}
         onClose={() => goBackOrFallback({ selectedMainId: null })}
@@ -1241,6 +1288,7 @@ export default function App() {
         categories={categories}
         existingMainDesigns={safeMainDesigns}
         existingVariants={safeVariants}
+        storeName={effectiveSellerSettings.businessName}
         lang={lang}
         onClose={() => goBackOrFallback({ addSheetOpen: false })}
         onSaved={(message) => {

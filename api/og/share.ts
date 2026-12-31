@@ -8,7 +8,8 @@ interface FirestoreProjectConfig {
 }
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const CODE_RE = /^[a-zA-Z0-9_-]{1,40}$/;
+const CODE_RE = /^[a-zA-Z0-9_-]{1,120}$/;
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HOST_RE = /^[a-zA-Z0-9.:-]+$/;
 
 let cachedConfig: FirestoreProjectConfig | null = null;
@@ -51,6 +52,14 @@ function getStringField(fields: Record<string, unknown> | undefined, key: string
   return typeof entry?.stringValue === 'string' ? entry.stringValue : '';
 }
 
+function getMapFields(
+  fields: Record<string, unknown> | undefined,
+  key: string,
+): Record<string, unknown> | undefined {
+  const entry = fields?.[key] as { mapValue?: { fields?: Record<string, unknown> } } | undefined;
+  return entry?.mapValue?.fields;
+}
+
 function getNumberField(fields: Record<string, unknown> | undefined, key: string): number {
   const entry = fields?.[key] as { integerValue?: unknown; doubleValue?: unknown } | undefined;
   if (typeof entry?.doubleValue === 'number' && Number.isFinite(entry.doubleValue)) {
@@ -66,12 +75,23 @@ function getNumberField(fields: Record<string, unknown> | undefined, key: string
   return 0;
 }
 
-function getFirstArrayString(fields: Record<string, unknown> | undefined, key: string): string {
+function getArrayStrings(fields: Record<string, unknown> | undefined, key: string): string[] {
   const entry = fields?.[key] as
     | { arrayValue?: { values?: Array<{ stringValue?: unknown }> } }
     | undefined;
-  const first = entry?.arrayValue?.values?.[0];
-  return typeof first?.stringValue === 'string' ? first.stringValue : '';
+  const values = entry?.arrayValue?.values;
+  if (!Array.isArray(values)) return [];
+  const out: string[] = [];
+  for (const v of values) {
+    if (typeof v?.stringValue === 'string' && v.stringValue.trim()) {
+      out.push(v.stringValue.trim());
+    }
+  }
+  return out;
+}
+
+function getFirstArrayString(fields: Record<string, unknown> | undefined, key: string): string {
+  return getArrayStrings(fields, key)[0] ?? '';
 }
 
 function escapeHtml(raw: string): string {
@@ -81,6 +101,14 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function safeJsonLd(data: Record<string, unknown>): string {
+  return JSON.stringify(data)
+    .replace(/<\//g, '<\\/')
+    .replace(/<!--/g, '<\\!--')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 function formatPrice(amount: number, currency: string): string {
@@ -130,9 +158,10 @@ async function fetchPublicDoc(
   }
 }
 
-async function findVariantByField(
+async function runEqualQuery(
   cfg: FirestoreProjectConfig,
-  fieldPath: 'shareCode' | 'designNumber',
+  collectionId: string,
+  fieldPath: string,
   value: string,
 ): Promise<{ id: string; fields: Record<string, unknown> } | null> {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents:runQuery`;
@@ -144,7 +173,7 @@ async function findVariantByField(
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         structuredQuery: {
-          from: [{ collectionId: 'catalogue_variants' }],
+          from: [{ collectionId }],
           where: {
             fieldFilter: {
               field: { fieldPath },
@@ -184,7 +213,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const reqUrl = new URL(req.url || '/', 'http://localhost');
   const pathMatch = /^\/p\/([^/?#]+)$/i.exec(reqUrl.pathname);
-  const rawCode = (reqUrl.searchParams.get('code') || (pathMatch ? decodeURIComponent(pathMatch[1]) : '')).trim();
+  const rawCode = (
+    reqUrl.searchParams.get('code') || (pathMatch ? decodeURIComponent(pathMatch[1]) : '')
+  ).trim();
   const rawVariantId = (reqUrl.searchParams.get('v') || '').trim();
   const rawPhotoId = (reqUrl.searchParams.get('p') || '').trim();
 
@@ -198,7 +229,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   let businessName = 'Garment Design Catalogue';
   let currency = 'INR';
   let productName = 'Garment Design Catalogue';
-  let printCode = shortCode ? shortCode.toUpperCase() : '';
+  let seoMetaTitle = '';
+  let seoMetaDescription = '';
+  let seoSlug = '';
+  let seoImageAlt = '';
+  let seoKeywords: string[] = [];
+  let seoTags: string[] = [];
+  let category = '';
+  let fabric = '';
+  let pattern = '';
+  let printCode = shortCode && !shortCode.includes('-') ? shortCode.toUpperCase() : '';
   let colorName = '';
   let price = 0;
   let description =
@@ -208,31 +248,72 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   let imageWidth = 512;
   let imageHeight = 512;
   let resolvedPhotoId = photoId;
+  let hasResolvedDesign = false;
 
   if (cfg) {
     const storePromise = fetchPublicDoc(cfg, 'store/public_config');
 
     let resolvedVariant: { id: string; fields: Record<string, unknown> } | null = null;
+    let prefetchedDesign: { id: string; fields: Record<string, unknown> } | null = null;
+
     if (variantId) {
       const vDoc = await fetchPublicDoc(cfg, `catalogue_variants/${encodeURIComponent(variantId)}`);
       if (vDoc?.fields) resolvedVariant = { id: variantId, fields: vDoc.fields };
     }
+
     if (!resolvedVariant && shortCode) {
       const lower = shortCode.toLowerCase();
       const upper = shortCode.toUpperCase();
-      const candidates = Array.from(new Set([lower, upper, shortCode]));
-      for (const candidate of candidates) {
-        resolvedVariant = await findVariantByField(cfg, 'shareCode', candidate);
+      const trailingMatch = /-(f-[a-z0-9]+)$/i.exec(lower);
+      const trailingCode = trailingMatch ? trailingMatch[1].toLowerCase() : '';
+      const codeCandidates = Array.from(
+        new Set([lower, upper, shortCode, trailingCode].filter(Boolean)),
+      );
+
+      for (const candidate of codeCandidates) {
+        resolvedVariant = await runEqualQuery(cfg, 'catalogue_variants', 'shareCode', candidate);
         if (resolvedVariant) break;
       }
+
+      if (!resolvedVariant && SLUG_RE.test(lower)) {
+        prefetchedDesign = await runEqualQuery(cfg, 'catalogue_designs', 'seo.slug', lower);
+        if (prefetchedDesign) {
+          const coverVid = getStringField(prefetchedDesign.fields, 'coverVariantId');
+          if (coverVid && ID_RE.test(coverVid)) {
+            const vDoc = await fetchPublicDoc(
+              cfg,
+              `catalogue_variants/${encodeURIComponent(coverVid)}`,
+            );
+            if (vDoc?.fields) resolvedVariant = { id: coverVid, fields: vDoc.fields };
+          }
+          if (!resolvedVariant) {
+            resolvedVariant = await runEqualQuery(
+              cfg,
+              'catalogue_variants',
+              'mainDesignId',
+              prefetchedDesign.id,
+            );
+          }
+        }
+      }
+
       if (!resolvedVariant) {
-        for (const candidate of candidates) {
-          resolvedVariant = await findVariantByField(cfg, 'designNumber', candidate);
+        for (const candidate of codeCandidates) {
+          resolvedVariant = await runEqualQuery(
+            cfg,
+            'catalogue_variants',
+            'designNumber',
+            candidate,
+          );
           if (resolvedVariant) break;
         }
       }
+
       if (!resolvedVariant && ID_RE.test(shortCode)) {
-        const directDoc = await fetchPublicDoc(cfg, `catalogue_variants/${encodeURIComponent(shortCode)}`);
+        const directDoc = await fetchPublicDoc(
+          cfg,
+          `catalogue_variants/${encodeURIComponent(shortCode)}`,
+        );
         if (directDoc?.fields) resolvedVariant = { id: shortCode, fields: directDoc.fields };
       }
     }
@@ -248,8 +329,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const vFields = resolvedVariant.fields;
       const mainDesignId = getStringField(vFields, 'mainDesignId');
       printCode =
-        getStringField(vFields, 'shareCode').trim() ||
-        getStringField(vFields, 'designNumber').trim() ||
+        getStringField(vFields, 'shareCode').trim().toUpperCase() ||
+        getStringField(vFields, 'designNumber').trim().toUpperCase() ||
         printCode;
       colorName = getStringField(vFields, 'colorName').trim();
       price = getNumberField(vFields, 'price');
@@ -259,22 +340,44 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       }
 
       const [designDoc, photoDoc] = await Promise.all([
-        mainDesignId && ID_RE.test(mainDesignId)
-          ? fetchPublicDoc(cfg, `catalogue_designs/${encodeURIComponent(mainDesignId)}`)
-          : Promise.resolve(null),
+        prefetchedDesign && prefetchedDesign.id === mainDesignId
+          ? Promise.resolve(prefetchedDesign)
+          : mainDesignId && ID_RE.test(mainDesignId)
+            ? fetchPublicDoc(cfg, `catalogue_designs/${encodeURIComponent(mainDesignId)}`)
+            : Promise.resolve(null),
         resolvedPhotoId && ID_RE.test(resolvedPhotoId)
           ? fetchPublicDoc(cfg, `catalogue_photos/${encodeURIComponent(resolvedPhotoId)}`)
           : Promise.resolve(null),
       ]);
 
       if (designDoc?.fields) {
+        hasResolvedDesign = true;
+        const dFields = designDoc.fields;
         const dTitle =
-          getStringField(designDoc.fields, 'title').trim() ||
-          getStringField(designDoc.fields, 'mainDesignCode').trim();
+          getStringField(dFields, 'title').trim() ||
+          getStringField(dFields, 'mainDesignCode').trim();
         if (dTitle) productName = dTitle;
-        if (!price) price = getNumberField(designDoc.fields, 'price');
-        const dDesc = getStringField(designDoc.fields, 'description').trim();
+        if (!price) price = getNumberField(dFields, 'price');
+        const dDesc = getStringField(dFields, 'description').trim();
         if (dDesc) description = dDesc;
+        category = getStringField(dFields, 'category').trim();
+
+        const detailFields = getMapFields(dFields, 'details');
+        fabric = getStringField(detailFields, 'fabric').trim();
+        pattern = getStringField(detailFields, 'pattern').trim();
+
+        const seoFields = getMapFields(dFields, 'seo');
+        seoMetaTitle = getStringField(seoFields, 'metaTitle').trim();
+        seoMetaDescription = getStringField(seoFields, 'metaDescription').trim();
+        const rawSlug = getStringField(seoFields, 'slug').trim().toLowerCase();
+        if (rawSlug && SLUG_RE.test(rawSlug)) seoSlug = rawSlug;
+        seoImageAlt = getStringField(seoFields, 'imageAlt').trim();
+        const focusKw = getStringField(seoFields, 'focusKeyword').trim();
+        const secondaryKws = getArrayStrings(seoFields, 'secondaryKeywords');
+        seoTags = getArrayStrings(seoFields, 'tags');
+        seoKeywords = Array.from(
+          new Set([focusKw, ...secondaryKws, ...seoTags].filter(Boolean)),
+        );
       } else if (printCode) {
         productName = printCode;
       }
@@ -296,38 +399,125 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       if (variantId) imgParams.set('v', variantId);
       if (resolvedPhotoId) imgParams.set('p', resolvedPhotoId);
       imageUrl = `${origin}/api/og/image?${imgParams.toString()}`;
+    } else if (prefetchedDesign?.fields) {
+      hasResolvedDesign = true;
+      const dFields = prefetchedDesign.fields;
+      const dTitle =
+        getStringField(dFields, 'title').trim() ||
+        getStringField(dFields, 'mainDesignCode').trim();
+      if (dTitle) productName = dTitle;
+      price = getNumberField(dFields, 'price');
+      const dDesc = getStringField(dFields, 'description').trim();
+      if (dDesc) description = dDesc;
+      category = getStringField(dFields, 'category').trim();
+
+      const seoFields = getMapFields(dFields, 'seo');
+      seoMetaTitle = getStringField(seoFields, 'metaTitle').trim();
+      seoMetaDescription = getStringField(seoFields, 'metaDescription').trim();
+      const rawSlug = getStringField(seoFields, 'slug').trim().toLowerCase();
+      if (rawSlug && SLUG_RE.test(rawSlug)) seoSlug = rawSlug;
+      seoImageAlt = getStringField(seoFields, 'imageAlt').trim();
+      const focusKw = getStringField(seoFields, 'focusKeyword').trim();
+      const secondaryKws = getArrayStrings(seoFields, 'secondaryKeywords');
+      seoTags = getArrayStrings(seoFields, 'tags');
+      seoKeywords = Array.from(new Set([focusKw, ...secondaryKws, ...seoTags].filter(Boolean)));
     } else if (resolvedPhotoId) {
       imageUrl = `${origin}/api/og/image?p=${encodeURIComponent(resolvedPhotoId)}`;
     }
   }
 
-  const titleParts = [productName];
-  if (printCode && printCode !== productName) titleParts.push(`(${printCode})`);
-  const titleText =
+  const fallbackTitleParts = [productName];
+  if (printCode && printCode !== productName) fallbackTitleParts.push(`(${printCode})`);
+  const fallbackTitle =
     businessName && businessName !== productName
-      ? `${titleParts.join(' ')} – ${businessName}`
-      : titleParts.join(' ');
+      ? `${fallbackTitleParts.join(' ')} – ${businessName}`
+      : fallbackTitleParts.join(' ');
+  const titleText = seoMetaTitle || fallbackTitle;
 
-  const summaryBits: string[] = [];
-  if (printCode) summaryBits.push(`Print: ${printCode}`);
-  if (colorName) summaryBits.push(`Color: ${colorName}`);
   const formattedPrice = formatPrice(price, currency);
-  if (formattedPrice) summaryBits.push(`Price: ${formattedPrice}`);
-  const descText = [summaryBits.join(' · '), description].filter(Boolean).join(' — ').slice(0, 260);
+  let descText = seoMetaDescription;
+  if (!descText) {
+    const summaryBits: string[] = [];
+    if (printCode) summaryBits.push(`Print: ${printCode}`);
+    if (colorName) summaryBits.push(`Color: ${colorName}`);
+    if (formattedPrice) summaryBits.push(`Price: ${formattedPrice}`);
+    descText = [summaryBits.join(' · '), description].filter(Boolean).join(' — ').slice(0, 260);
+  }
 
-  const canonicalUrl = shortCode
-    ? `${origin}/p/${encodeURIComponent(shortCode)}`
-    : variantId
-      ? `${origin}/share?v=${encodeURIComponent(variantId)}`
-      : `${origin}/share`;
+  const canonicalPath = seoSlug
+    ? `/p/${encodeURIComponent(seoSlug)}`
+    : shortCode
+      ? `/p/${encodeURIComponent(shortCode)}`
+      : variantId
+        ? `/share?v=${encodeURIComponent(variantId)}`
+        : '/share';
+  const canonicalUrl = `${origin}${canonicalPath}`;
+
+  const imageAltText =
+    seoImageAlt ||
+    [productName, colorName, fabric, businessName].filter(Boolean).join(' - ') ||
+    titleText;
+
+  // Strictly truthful Schema.org Product markup — NEVER add fake ratings, reviews, or prices
+  const jsonLdPayload: Record<string, unknown> =
+    variantId || hasResolvedDesign
+      ? {
+          '@context': 'https://schema.org',
+          '@type': 'Product',
+          name: titleText,
+          description: descText,
+          url: canonicalUrl,
+          image: imageUrl,
+          brand: {
+            '@type': 'Brand',
+            name: businessName,
+          },
+          ...(printCode ? { sku: printCode } : {}),
+          ...(category ? { category } : {}),
+          ...(colorName ? { color: colorName } : {}),
+          ...(fabric ? { material: fabric } : {}),
+          ...(pattern ? { pattern } : {}),
+          ...(seoTags.length > 0 ? { keywords: seoTags.join(', ') } : {}),
+          ...(price > 0
+            ? {
+                offers: {
+                  '@type': 'Offer',
+                  url: canonicalUrl,
+                  priceCurrency: (currency || 'INR').toUpperCase(),
+                  price: String(price),
+                  availability: 'https://schema.org/InStock',
+                },
+              }
+            : {}),
+        }
+      : {
+          '@context': 'https://schema.org',
+          '@type': 'ClothingStore',
+          name: businessName,
+          url: origin,
+          description: descText,
+        };
 
   const safeTitle = escapeHtml(titleText);
   const safeDesc = escapeHtml(descText);
   const safeBrand = escapeHtml(businessName);
   const safeImage = escapeHtml(imageUrl);
+  const safeImageAlt = escapeHtml(imageAltText);
   const safeMime = escapeHtml(imageMime);
   const safeCanonical = escapeHtml(canonicalUrl);
   const safePriceText = escapeHtml(formattedPrice);
+  const safeKeywords = seoKeywords.length > 0 ? escapeHtml(seoKeywords.join(', ')) : '';
+
+  const priceMetaTags =
+    price > 0
+      ? `\n  <meta property="product:price:amount" content="${escapeHtml(String(price))}" />\n  <meta property="product:price:currency" content="${escapeHtml((currency || 'INR').toUpperCase())}" />`
+      : '';
+  const keywordsMetaTag = safeKeywords
+    ? `\n  <meta name="keywords" content="${safeKeywords}" />`
+    : '';
+
+  const detailBits = [colorName, fabric, pattern, category].filter(Boolean);
+  const safeDetailsLine = detailBits.length > 0 ? escapeHtml(detailBits.join(' · ')) : '';
 
   const fallbackHref = shortCode
     ? `/?p=${encodeURIComponent(shortCode)}`
@@ -342,9 +532,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle}</title>
   <meta name="description" content="${safeDesc}" />
+  <meta name="robots" content="index, follow" />${keywordsMetaTag}
   <link rel="canonical" href="${safeCanonical}" />
   <meta property="og:site_name" content="${safeBrand}" />
-  <meta property="og:type" content="${variantId ? 'product' : 'website'}" />
+  <meta property="og:type" content="${variantId || hasResolvedDesign ? 'product' : 'website'}" />
   <meta property="og:url" content="${safeCanonical}" />
   <meta property="og:title" content="${safeTitle}" />
   <meta property="og:description" content="${safeDesc}" />
@@ -353,11 +544,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   <meta property="og:image:type" content="${safeMime}" />
   <meta property="og:image:width" content="${imageWidth}" />
   <meta property="og:image:height" content="${imageHeight}" />
-  <meta property="og:image:alt" content="${safeTitle}" />
+  <meta property="og:image:alt" content="${safeImageAlt}" />${priceMetaTags}
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="${safeTitle}" />
   <meta name="twitter:description" content="${safeDesc}" />
   <meta name="twitter:image" content="${safeImage}" />
+  <script type="application/ld+json">${safeJsonLd(jsonLdPayload)}</script>
   <style>
     body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F8F8FA;color:#14161A;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
     .card{max-width:420px;width:100%;background:#fff;border:1px solid #E4E5EB;border-radius:20px;overflow:hidden;box-shadow:0 8px 30px rgba(20,22,26,.06);text-align:center}
@@ -365,6 +557,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     img{max-width:100%;max-height:460px;width:auto;height:auto;border-radius:12px;display:block;object-fit:contain}
     .body{padding:18px 20px 22px}
     h1{font-size:18px;margin:0 0 6px;line-height:1.35}
+    .details{font-size:12px;color:#6B7280;margin:0 0 8px}
     .meta{font-size:13px;color:#555963;margin:0 0 14px}
     .btn{display:inline-block;background:#1D2B4F;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:12px}
   </style>
@@ -375,14 +568,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         window.location.replace('/' + h);
         return;
       }
-      var m = /^\\/p\\/([a-zA-Z0-9_-]{1,40})/.exec(window.location.pathname || '');
+      var m = /^\\/p\\/([a-zA-Z0-9_-]{1,120})/.exec(window.location.pathname || '');
       if (m && m[1]) {
         window.location.replace('/?p=' + encodeURIComponent(m[1]));
         return;
       }
       var params = new URLSearchParams(window.location.search);
       var code = params.get('code') || '';
-      if (/^[a-zA-Z0-9_-]{1,40}$/.test(code)) {
+      if (/^[a-zA-Z0-9_-]{1,120}$/.test(code)) {
         window.location.replace('/?p=' + encodeURIComponent(code));
         return;
       }
@@ -398,10 +591,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 <body>
   <div class="card">
     <div class="img-wrap">
-      <img src="${safeImage}" alt="${safeTitle}" />
+      <img src="${safeImage}" alt="${safeImageAlt}" />
     </div>
     <div class="body">
       <h1>${safeTitle}</h1>
+      ${safeDetailsLine ? `<p class="details">${safeDetailsLine}</p>` : ''}
       <p class="meta">${safePriceText ? safePriceText + ' · ' : ''}${safeDesc}</p>
       <a class="btn" href="${escapeHtml(fallbackHref)}">Open Product</a>
     </div>

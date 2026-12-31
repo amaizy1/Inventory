@@ -23,10 +23,12 @@ import type {
   GarmentDetails,
   LanguageMode,
   MainDesignWithDetails,
+  ProductSeoData,
   VariantWithDetails,
 } from '../types/catalogue';
 import { t } from '../utils/i18n';
 import type { CategoryDefinition } from '../utils/categories';
+import { cleanProductSeo, getDisplayAltText, scoreProductSeo } from '../utils/seo';
 import { formatPrice, formatShortDate, parsePriceInput } from '../utils/imageUtils';
 import { getSuggestedVariantsForMainDesign } from '../utils/recommendations';
 import { BlobImage } from './BlobImage';
@@ -37,12 +39,15 @@ import {
   ProductDetailsEditor,
   ProductDetailsView,
 } from './ProductDetailsSection';
+import { ProductSeoEditor } from './ProductSeoEditor';
 import { SuggestedProductsSection } from './SuggestedProductsSection';
 
 interface MainDesignDetailSheetProps {
   group: MainDesignWithDetails | null;
   allVariants?: VariantWithDetails[];
   categories?: CategoryDefinition[];
+  allMainDesigns?: MainDesignWithDetails[];
+  storeName?: string;
   lang: LanguageMode;
   isLoggedIn?: boolean;
   onClose: () => void;
@@ -57,6 +62,8 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   group,
   allVariants = [],
   categories = [],
+  allMainDesigns = [],
+  storeName,
   lang,
   isLoggedIn = false,
   onClose,
@@ -73,6 +80,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [details, setDetails] = useState<GarmentDetails>({});
+  const [seo, setSeo] = useState<ProductSeoData>({});
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -85,6 +93,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
     setTitle(group.title);
     setDescription(group.description);
     setDetails(group.details ? { ...group.details } : {});
+    setSeo(group.seo ? { ...group.seo } : {});
     setError(null);
   }, [group?.id]);
 
@@ -102,11 +111,20 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
     return getSuggestedVariantsForMainDesign(group, allVariants, 6);
   }, [group, allVariants]);
 
+  const seoScore = useMemo(() => {
+    if (!group || !isLoggedIn) return null;
+    return scoreProductSeo(group, allMainDesigns);
+  }, [group, isLoggedIn, allMainDesigns]);
+
   if (!group) return null;
 
   const handleSave = async () => {
     setError(null);
     try {
+      const cleanedSeo = cleanProductSeo({
+        ...seo,
+        updatedAt: new Date().toISOString(),
+      });
       await updateMainDesign(group.id, {
         mainDesignCode: code,
         title,
@@ -114,6 +132,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
         category: category.trim() || undefined,
         price: parsePriceInput(priceInput),
         details: cleanGarmentDetails(details),
+        seo: cleanedSeo,
       });
       void syncSingleMainDesignToCloud(group.id).catch(() => {});
       setEditing(false);
@@ -166,6 +185,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                 setTitle(group.title);
                 setDescription(group.description);
                 setDetails(group.details ? { ...group.details } : {});
+                setSeo(group.seo ? { ...group.seo } : {});
                 setError(null);
                 setEditing((prev) => !prev);
               }}
@@ -262,6 +282,21 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                 />
               </div>
               <ProductDetailsEditor value={details} onChange={setDetails} defaultOpen />
+              <ProductSeoEditor
+                value={seo}
+                onChange={setSeo}
+                mainDesignId={group.id}
+                mainDesignCode={code}
+                title={title}
+                description={description}
+                category={category}
+                price={parsePriceInput(priceInput)}
+                details={details}
+                variants={group.variants}
+                storeName={storeName}
+                allMainDesigns={allMainDesigns}
+                defaultOpen
+              />
               {error ? (
                 <p className="flex items-center gap-1.5 text-xs font-medium text-[#B91C1C]">
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" />
@@ -315,11 +350,31 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                 {group.title ? (
                   <p className="mt-1 text-base font-medium text-[#3A3E47]">{group.title}</p>
                 ) : null}
-                {group.category ? (
-                  <p className="mt-1 inline-block rounded-md bg-[#EEF2FF] px-2 py-0.5 text-xs font-semibold text-[#1D2B4F]">
-                    {group.category}
-                  </p>
-                ) : null}
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  {group.category ? (
+                    <span className="inline-block rounded-md bg-[#EEF2FF] px-2 py-0.5 text-xs font-semibold text-[#1D2B4F]">
+                      {group.category}
+                    </span>
+                  ) : null}
+                  {isLoggedIn && seoScore ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSeo(group.seo ? { ...group.seo } : {});
+                        setEditing(true);
+                      }}
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                        seoScore.score >= 80
+                          ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                          : seoScore.score >= 50
+                            ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
+                            : 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
+                      }`}
+                    >
+                      SEO {seoScore.score}/100
+                    </button>
+                  ) : null}
+                </div>
                 {group.description ? (
                   <p className="mt-1.5 text-sm leading-relaxed text-[#555963]">
                     {group.description}
@@ -404,7 +459,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                             <div className="aspect-[3/4] w-full bg-[#EFEFF3]">
                               <BlobImage
                                 blob={v.coverPhoto?.blob}
-                                alt={`${group.mainDesignCode} ${v.designNumber} ${v.colorName}`}
+                                alt={getDisplayAltText(group, v)}
                                 colorHex={v.colorHex}
                                 label={v.colorName}
                                 className="h-full w-full"

@@ -76,6 +76,17 @@ export const SearchView: React.FC<SearchViewProps> = ({
     return parts.some((p) => p && p.toLowerCase().includes(needle));
   };
 
+  const matchesSeo = (seo: MainDesignWithDetails['seo'], needle: string): boolean => {
+    if (!seo) return false;
+    if (seo.metaTitle?.toLowerCase().includes(needle)) return true;
+    if (seo.metaDescription?.toLowerCase().includes(needle)) return true;
+    if (seo.focusKeyword?.toLowerCase().includes(needle)) return true;
+    if (seo.slug?.toLowerCase().includes(needle)) return true;
+    if (seo.secondaryKeywords?.some((kw) => kw.toLowerCase().includes(needle))) return true;
+    if (seo.tags?.some((tg) => tg.toLowerCase().includes(needle))) return true;
+    return false;
+  };
+
   const matchingGroups = useMemo(() => {
     if (scope === 'numbers') return [];
     return mainGroups.filter((g) => {
@@ -88,6 +99,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         g.title.toLowerCase().includes(q) ||
         g.description.toLowerCase().includes(q) ||
         matchesDetails(g.details, q) ||
+        matchesSeo(g.seo, q) ||
         (g.price !== undefined && String(g.price).includes(q)) ||
         g.variants.some(
           (v) =>
@@ -113,6 +125,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         v.mainDesign.mainDesignCode.toLowerCase().includes(q) ||
         v.mainDesign.title.toLowerCase().includes(q) ||
         matchesDetails(v.mainDesign.details, q) ||
+        matchesSeo(v.mainDesign.seo, q) ||
         v.notes.toLowerCase().includes(q) ||
         (effectivePrice !== undefined && String(effectivePrice).includes(q))
       );

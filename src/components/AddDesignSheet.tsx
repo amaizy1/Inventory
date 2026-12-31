@@ -11,6 +11,7 @@ import type {
   GarmentDetails,
   LanguageMode,
   MainDesign,
+  ProductSeoData,
 } from '../types/catalogue';
 import { COLOR_PRESETS, guessColorHex } from '../utils/colors';
 import type { CategoryDefinition } from '../utils/categories';
@@ -21,8 +22,10 @@ import {
   parsePriceInput,
   type CompressedImageResult,
 } from '../utils/imageUtils';
+import { cleanProductSeo, generateProductSeo } from '../utils/seo';
 import { ColorDot } from './ColorDot';
 import { cleanGarmentDetails, ProductDetailsEditor } from './ProductDetailsSection';
+import { ProductSeoEditor } from './ProductSeoEditor';
 
 interface DraftFile {
   id: string;
@@ -51,6 +54,7 @@ interface AddDesignSheetProps {
   categories?: CategoryDefinition[];
   existingMainDesigns: MainDesign[];
   existingVariants: DesignVariant[];
+  storeName?: string;
   lang: LanguageMode;
   onClose: () => void;
   onSaved: (message: string, targetMainDesignId?: string) => void;
@@ -87,6 +91,7 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
   categories = [],
   existingMainDesigns,
   existingVariants,
+  storeName,
   lang,
   onClose,
   onSaved,
@@ -98,6 +103,8 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [details, setDetails] = useState<GarmentDetails>({});
+  const [seo, setSeo] = useState<ProductSeoData>({});
+  const [seoTouched, setSeoTouched] = useState(false);
   const [selectedMainId, setSelectedMainId] = useState('');
   const [rows, setRows] = useState<VariantDraftRow[]>([createEmptyRow('#B91C1C')]);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +139,8 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
       setTitle('');
       setDescription('');
       setDetails({});
+      setSeo({});
+      setSeoTouched(false);
       setSelectedMainId(
         initialMainDesignId && existingMainDesigns.some((m) => m.id === initialMainDesignId)
           ? initialMainDesignId
@@ -364,13 +373,45 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
         );
 
         if (mode === 'new') {
+          const cleanedDetails = cleanGarmentDetails(details);
+          const autoSeo = generateProductSeo({
+            mainDesignCode: mainDesignCode.trim(),
+            title: title.trim(),
+            description: description.trim(),
+            category: category.trim() || undefined,
+            details: cleanedDetails,
+            price: defaultMainPrice,
+            variants: payloadVariants.map((v) => ({
+              colorName: v.colorName,
+              designNumber: v.designNumber,
+            })),
+            storeName,
+            existingDesigns: existingMainDesigns,
+          });
+          const mergedSeo = seoTouched
+            ? cleanProductSeo({
+                metaTitle: seo.metaTitle?.trim() || autoSeo.metaTitle,
+                metaDescription: seo.metaDescription?.trim() || autoSeo.metaDescription,
+                focusKeyword: seo.focusKeyword?.trim() || autoSeo.focusKeyword,
+                secondaryKeywords:
+                  seo.secondaryKeywords && seo.secondaryKeywords.length > 0
+                    ? seo.secondaryKeywords
+                    : autoSeo.secondaryKeywords,
+                slug: seo.slug?.trim() || autoSeo.slug,
+                imageAlt: seo.imageAlt?.trim() || autoSeo.imageAlt,
+                tags: seo.tags && seo.tags.length > 0 ? seo.tags : autoSeo.tags,
+                updatedAt: new Date().toISOString(),
+              })
+            : autoSeo;
+
           const createdMainId = await createMainDesignWithVariants({
             mainDesignCode: mainDesignCode.trim(),
             title: title.trim(),
             description: description.trim(),
             category: category.trim() || undefined,
             price: defaultMainPrice,
-            details: cleanGarmentDetails(details),
+            details: cleanedDetails,
+            seo: mergedSeo,
             variants: payloadVariants,
           });
           void syncSingleMainDesignToCloud(createdMainId).catch(() => {
@@ -578,6 +619,26 @@ export const AddDesignSheet: React.FC<AddDesignSheetProps> = ({
                 </div>
 
                 <ProductDetailsEditor value={details} onChange={setDetails} />
+
+                <ProductSeoEditor
+                  value={seo}
+                  onChange={(next) => {
+                    setSeo(next);
+                    setSeoTouched(true);
+                  }}
+                  mainDesignCode={mainDesignCode}
+                  title={title}
+                  description={description}
+                  category={category}
+                  price={parsePriceInput(mainPriceInput)}
+                  details={details}
+                  variants={rows.map((r) => ({
+                    colorName: r.colorName,
+                    designNumber: r.designNumber,
+                  }))}
+                  storeName={storeName}
+                  allMainDesigns={existingMainDesigns}
+                />
               </>
             ) : (
               <div>

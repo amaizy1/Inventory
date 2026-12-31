@@ -8,6 +8,7 @@ import type {
   MainDesign,
   OrderRecord,
   OrderStatus,
+  ProductSeoData,
   SellerSettings,
 } from '../types/catalogue';
 import {
@@ -262,6 +263,7 @@ export async function createMainDesignWithVariants(input: {
   category?: string;
   price?: number;
   details?: GarmentDetails;
+  seo?: ProductSeoData;
   variants: NewVariantInput[];
 }): Promise<string> {
   const code = input.mainDesignCode.trim();
@@ -312,6 +314,7 @@ export async function createMainDesignWithVariants(input: {
     category: (input.category ?? '').trim() || undefined,
     price: input.price,
     details: input.details,
+    seo: input.seo,
     createdAt: now,
     updatedAt: now,
   };
@@ -475,6 +478,7 @@ export async function updateMainDesign(
     category?: string;
     price?: number;
     details?: GarmentDetails;
+    seo?: ProductSeoData;
   },
 ): Promise<void> {
   const code = updates.mainDesignCode.trim();
@@ -482,13 +486,27 @@ export async function updateMainDesign(
   const dup = await findDuplicateMainDesignCode(code, id);
   if (dup) throw new Error(`Main Design ID "${code}" already exists.`);
 
-  await db.mainDesigns.update(id, {
+  const patch: Partial<MainDesign> = {
     mainDesignCode: code,
     title: updates.title.trim(),
     description: updates.description.trim(),
     category: (updates.category ?? '').trim() || undefined,
     price: updates.price,
     details: updates.details,
+    updatedAt: new Date().toISOString(),
+  };
+  if ('seo' in updates) {
+    patch.seo = updates.seo;
+  }
+  await db.mainDesigns.update(id, patch);
+}
+
+export async function updateMainDesignSeo(
+  id: string,
+  seo: ProductSeoData | undefined,
+): Promise<void> {
+  await db.mainDesigns.update(id, {
+    seo,
     updatedAt: new Date().toISOString(),
   });
 }
