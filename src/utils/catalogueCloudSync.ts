@@ -441,6 +441,12 @@ export async function publishFullCatalogueToCloud(
       variantsSynced += 1;
       photosSynced += res.photosUploaded;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        /cloud_name|cloudinary|upload failed|owner google sign-in|could not sign/i.test(msg)
+      ) {
+        throw new Error(msg);
+      }
       handleFirestoreError(err, OperationType.WRITE, `${VARIANTS_COL}/${v.id}`);
     }
   }

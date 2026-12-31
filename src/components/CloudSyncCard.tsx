@@ -152,8 +152,18 @@ export const CloudSyncCard: React.FC<CloudSyncCardProps> = ({
       ) : null}
 
       {error ? (
-        <p className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#B91C1C]">
-          {error}
+        <p className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#B91C1C] break-words overflow-hidden">
+          {(() => {
+            try {
+              const parsed = JSON.parse(error) as { error?: unknown };
+              if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+                return parsed.error.trim();
+              }
+            } catch {
+              // Plain error message
+            }
+            return error;
+          })()}
         </p>
       ) : null}
 
