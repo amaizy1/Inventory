@@ -31,10 +31,10 @@ const DESIGNS_COL = 'catalogue_designs';
 const VARIANTS_COL = 'catalogue_variants';
 const PHOTOS_COL = 'catalogue_photos';
 
-const THUMB_MAX_DIM = 420;
-const THUMB_MAX_CHARS = 220_000;
-const FULL_MAX_DIM = 900;
-const FULL_MAX_CHARS = 700_000;
+const THUMB_MAX_DIM = 800;
+const THUMB_MAX_CHARS = 320_000;
+const FULL_MAX_DIM = 1600;
+const FULL_MAX_CHARS = 900_000;
 
 const variantPhotosCache = new Map<string, DesignPhoto[]>();
 
@@ -134,11 +134,13 @@ async function compressBlobToDataUrl(
       canvas.height = h;
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Canvas unavailable');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
 
-      const qualities = attempt === 0 ? [0.76, 0.62, 0.48] : [0.64, 0.48];
+      const qualities = attempt === 0 ? [0.92, 0.86, 0.8, 0.72] : [0.84, 0.76, 0.68];
       for (const q of qualities) {
         let candidate = canvas.toDataURL('image/webp', q);
         let mime: 'image/jpeg' | 'image/webp' = 'image/webp';
@@ -161,7 +163,7 @@ async function compressBlobToDataUrl(
           };
         }
       }
-      dim = Math.max(240, Math.round(dim * 0.72));
+      dim = Math.max(360, Math.round(dim * 0.84));
     }
 
     // Fallback to JPEG at smaller size

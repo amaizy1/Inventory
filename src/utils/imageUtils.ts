@@ -7,9 +7,9 @@ export interface CompressedImageResult {
   sizeBytes: number;
 }
 
-// Tuned for crisp mobile garment photos while keeping saving & offline storage ultra-fast
-const MAX_DIMENSION = 1080;
-const JPEG_QUALITY = 0.74;
+// Tuned for sharp, crisp mobile garment photos while keeping saving & offline storage fast
+const MAX_DIMENSION = 1600;
+const JPEG_QUALITY = 0.9;
 const STEP_TIMEOUT_MS = 4500;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -89,10 +89,10 @@ export async function compressImageFile(
   file: File | Blob,
   maxDimension = MAX_DIMENSION,
 ): Promise<CompressedImageResult> {
-  // Fast skip: if already small JPEG/WebP under 220 KB, store raw bytes directly with zero re-encoding delay!
+  // Fast skip: if already crisp JPEG/WebP/PNG under 350 KB, store raw bytes directly with zero re-encoding loss
   const isSmallWebImage =
     file.size > 0 &&
-    file.size <= 220 * 1024 &&
+    file.size <= 350 * 1024 &&
     (file.type === 'image/jpeg' || file.type === 'image/webp' || file.type === 'image/png');
 
   if (isSmallWebImage) {
@@ -135,6 +135,8 @@ export async function compressImageFile(
       throw new Error('Canvas context unavailable');
     }
 
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
@@ -229,7 +231,7 @@ export async function stampDesignNumberOnImage(
     options?.mimeType === 'image/png' || options?.mimeType === 'image/webp' || options?.mimeType === 'image/jpeg'
       ? options.mimeType
       : 'image/jpeg';
-  const quality = options?.quality ?? 0.9;
+  const quality = options?.quality ?? 0.94;
 
   if (!label) {
     if (!(source instanceof Blob)) return source;
@@ -254,6 +256,8 @@ export async function stampDesignNumberOnImage(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas context unavailable');
 
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(decoded.source, 0, 0, w, h);
 
     // Proportional transparent PNG-style text at bottom-left corner (no background box)

@@ -186,7 +186,7 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 1000
         && (!('coverThumbDataUrl' in data) || (
           data.coverThumbDataUrl is string
-          && data.coverThumbDataUrl.size() <= 240000
+          && data.coverThumbDataUrl.size() <= 340000
           && data.coverThumbDataUrl.matches('^data:image/(jpeg|webp|png);base64,.*$')
         ))
         && data.photoIds is list && data.photoIds.size() <= 20
@@ -210,7 +210,7 @@ service cloud.firestore {
         && data.mainDesignId is string && data.mainDesignId.size() >= 1 && data.mainDesignId.size() <= 128
         && data.dataUrl is string
         && data.dataUrl.size() >= 20
-        && data.dataUrl.size() <= 750000
+        && data.dataUrl.size() <= 920000
         && data.dataUrl.matches('^data:image/(jpeg|webp|png);base64,.*$')
         && data.mimeType in ['image/jpeg', 'image/webp', 'image/png']
         && data.width is number && data.width >= 0 && data.width <= 10000
