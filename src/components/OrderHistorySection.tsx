@@ -3,12 +3,13 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
   MessageCircle,
   Package,
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { deleteOrderRecord, updateOrderStatus } from '../db/catalogueDb';
+import { deleteOrderRecord, updateOrderRecord, updateOrderStatus } from '../db/catalogueDb';
 import type { OrderRecord, OrderStatus, VariantWithDetails } from '../types/catalogue';
 import { formatPrice, formatShortDate } from '../utils/imageUtils';
 import { buildWhatsAppOrderUrl } from '../utils/whatsapp';
@@ -72,6 +73,16 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
         : nextStatus === 'cancelled'
           ? 'Order marked as Cancelled.'
           : 'Order marked as Pending Confirmation.',
+    );
+  };
+
+  const handleTogglePaymentVerified = async (order: OrderRecord) => {
+    const nextPaymentStatus = order.paymentStatus === 'verified' ? 'awaiting_verification' : 'verified';
+    await updateOrderRecord(order.id, { paymentStatus: nextPaymentStatus });
+    onNotify(
+      nextPaymentStatus === 'verified'
+        ? 'Payment marked as Verified.'
+        : 'Payment marked as Awaiting Verification.',
     );
   };
 
@@ -186,13 +197,41 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-lg bg-white border border-[#EFEFF4] px-2.5 py-2 text-[11px] text-[#3A3E47] space-y-0.5">
+                <div className="rounded-lg bg-white border border-[#EFEFF4] px-2.5 py-2 text-[11px] text-[#3A3E47] space-y-1">
                   <p className="font-semibold text-[#14161A]">
                     {order.customerName} · {order.mobileNumber}
                   </p>
                   <p className="text-[#555963]">
                     {addressParts}, {order.city}, {order.state} - {order.pinCode}
                   </p>
+                  <div className="pt-1 flex flex-wrap items-center gap-1.5 border-t border-[#F1F2F6]">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                        order.paymentMode === 'online'
+                          ? order.paymentStatus === 'verified'
+                            ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                            : 'bg-[#EEF2FF] text-[#1D2B4F] border-[#C7D2FE]'
+                          : 'bg-[#F8F8FA] text-[#555963] border-[#E4E5EB]'
+                      }`}
+                    >
+                      <CreditCard className="h-3 w-3" />
+                      {order.paymentMode === 'online'
+                        ? `Online${order.paymentMethodLabel ? ` · ${order.paymentMethodLabel}` : ''}${
+                            order.paymentStatus === 'verified' ? ' (Paid Verified)' : ' (Verify Payment)'
+                          }`
+                        : 'Cash on Delivery (COD)'}
+                    </span>
+                    {order.paymentMode === 'online' && order.transactionId ? (
+                      <span className="font-mono text-[10px] font-semibold text-[#14161A]">
+                        UTR: {order.transactionId}
+                      </span>
+                    ) : null}
+                    {order.paymentMode === 'online' && order.paidAmount && order.paidAmount > 0 ? (
+                      <span className="text-[10px] font-semibold text-[#047857] tabular-nums">
+                        Paid: {formatPrice(order.paidAmount)}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -214,6 +253,23 @@ export const OrderHistorySection: React.FC<OrderHistorySectionProps> = ({
                     <Copy className="h-3.5 w-3.5" />
                     <span>Copy</span>
                   </button>
+
+                  {order.paymentMode === 'online' ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePaymentVerified(order)}
+                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold ${
+                        order.paymentStatus === 'verified'
+                          ? 'border-[#C7D2FE] bg-[#EEF2FF] text-[#1D2B4F]'
+                          : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                      }`}
+                    >
+                      <CreditCard className="h-3.5 w-3.5" />
+                      <span>
+                        {order.paymentStatus === 'verified' ? 'Unverify Pay' : 'Verify Pay'}
+                      </span>
+                    </button>
+                  ) : null}
 
                   {order.status !== 'confirmed' ? (
                     <button

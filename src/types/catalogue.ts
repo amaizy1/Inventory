@@ -136,6 +136,26 @@ export interface BackupManifestPhoto {
 
 export type OrderStatus = 'pending_confirmation' | 'confirmed' | 'cancelled';
 
+export type PaymentMethodType = 'upi' | 'bank';
+
+export type OrderPaymentMode = 'cod' | 'online';
+
+export type OrderPaymentStatus = 'cod_pending' | 'awaiting_verification' | 'verified';
+
+export interface PaymentMethodConfig {
+  id: string;
+  type: PaymentMethodType;
+  label: string;
+  enabled: boolean;
+  upiId?: string;
+  accountHolder?: string;
+  bankName?: string;
+  accountNumber?: string;
+  ifscCode?: string;
+  branch?: string;
+  note?: string;
+}
+
 export interface OrderRecord {
   id: string;
   variantId: string;
@@ -158,6 +178,14 @@ export interface OrderRecord {
   state: string;
   pinCode: string;
   sellerWhatsappNumber: string;
+  paymentMode?: OrderPaymentMode;
+  paymentMethodType?: PaymentMethodType;
+  paymentMethodLabel?: string;
+  transactionId?: string;
+  payerName?: string;
+  paidAmount?: number;
+  paymentDate?: string;
+  paymentStatus?: OrderPaymentStatus;
   messageText: string;
   status: OrderStatus;
   createdAt: string;
@@ -170,6 +198,10 @@ export interface SellerSettings {
   currency: string;
   defaultShareMessage: string;
   includeDesignNoInShare: boolean;
+  codEnabled: boolean;
+  onlinePaymentEnabled: boolean;
+  includePaymentsInLink: boolean;
+  paymentMethods: PaymentMethodConfig[];
 }
 
 export interface BackupPayload {

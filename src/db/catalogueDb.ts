@@ -720,7 +720,40 @@ export const DEFAULT_SELLER_SETTINGS: SellerSettings = {
   currency: 'INR',
   defaultShareMessage: 'Order directly on WhatsApp! Fast dispatch & best quality.',
   includeDesignNoInShare: true,
+  codEnabled: true,
+  onlinePaymentEnabled: true,
+  includePaymentsInLink: true,
+  paymentMethods: [],
 };
+
+function normalizePaymentMethods(raw: unknown): SellerSettings['paymentMethods'] {
+  if (!Array.isArray(raw)) return [];
+  const out: SellerSettings['paymentMethods'] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const type = obj.type === 'bank' ? 'bank' : obj.type === 'upi' ? 'upi' : null;
+    if (!type) continue;
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : createId();
+    out.push({
+      id,
+      type,
+      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 50) : '',
+      enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
+      upiId: typeof obj.upiId === 'string' ? obj.upiId.trim().slice(0, 80) : undefined,
+      accountHolder:
+        typeof obj.accountHolder === 'string' ? obj.accountHolder.trim().slice(0, 80) : undefined,
+      bankName: typeof obj.bankName === 'string' ? obj.bankName.trim().slice(0, 80) : undefined,
+      accountNumber:
+        typeof obj.accountNumber === 'string' ? obj.accountNumber.trim().slice(0, 32) : undefined,
+      ifscCode:
+        typeof obj.ifscCode === 'string' ? obj.ifscCode.trim().toUpperCase().slice(0, 16) : undefined,
+      branch: typeof obj.branch === 'string' ? obj.branch.trim().slice(0, 80) : undefined,
+      note: typeof obj.note === 'string' ? obj.note.trim().slice(0, 140) : undefined,
+    });
+  }
+  return out.slice(0, 20);
+}
 
 export async function getSellerSettings(): Promise<SellerSettings> {
   try {
@@ -740,6 +773,12 @@ export async function getSellerSettings(): Promise<SellerSettings> {
             : DEFAULT_SELLER_SETTINGS.defaultShareMessage,
         includeDesignNoInShare:
           typeof parsed.includeDesignNoInShare === 'boolean' ? parsed.includeDesignNoInShare : true,
+        codEnabled: typeof parsed.codEnabled === 'boolean' ? parsed.codEnabled : true,
+        onlinePaymentEnabled:
+          typeof parsed.onlinePaymentEnabled === 'boolean' ? parsed.onlinePaymentEnabled : true,
+        includePaymentsInLink:
+          typeof parsed.includePaymentsInLink === 'boolean' ? parsed.includePaymentsInLink : true,
+        paymentMethods: normalizePaymentMethods(parsed.paymentMethods),
       };
     }
     return {
@@ -758,6 +797,10 @@ export async function saveSellerSettings(settings: SellerSettings): Promise<void
     currency: (settings.currency || 'INR').toUpperCase(),
     defaultShareMessage: settings.defaultShareMessage.trim(),
     includeDesignNoInShare: Boolean(settings.includeDesignNoInShare),
+    codEnabled: Boolean(settings.codEnabled),
+    onlinePaymentEnabled: Boolean(settings.onlinePaymentEnabled),
+    includePaymentsInLink: Boolean(settings.includePaymentsInLink),
+    paymentMethods: normalizePaymentMethods(settings.paymentMethods),
   };
   await db.transaction('rw', db.meta, async () => {
     await db.meta.put({ key: 'seller_settings_v1', value: JSON.stringify(clean) });

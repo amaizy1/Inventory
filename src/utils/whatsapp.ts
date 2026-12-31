@@ -67,6 +67,28 @@ export interface OrderMessageInput {
   unitPrice: number;
   totalAmount: number;
   currency?: string;
+  paymentMode?: 'cod' | 'online';
+  paymentMethodType?: 'upi' | 'bank';
+  paymentMethodLabel?: string;
+  transactionId?: string;
+  payerName?: string;
+  paidAmount?: number;
+  paymentDate?: string;
+}
+
+export function buildUpiDeepLink(params: {
+  upiId: string;
+  payeeName?: string;
+  amount?: number;
+  note?: string;
+}): string {
+  const query = new URLSearchParams();
+  query.set('pa', params.upiId.trim());
+  if (params.payeeName?.trim()) query.set('pn', params.payeeName.trim());
+  if (params.amount && params.amount > 0) query.set('am', params.amount.toFixed(2));
+  query.set('cu', 'INR');
+  if (params.note?.trim()) query.set('tn', params.note.trim().slice(0, 60));
+  return `upi://pay?${query.toString()}`;
 }
 
 export function buildOrderWhatsAppMessage(input: OrderMessageInput): string {
@@ -123,9 +145,41 @@ export function buildOrderWhatsAppMessage(input: OrderMessageInput): string {
     `Quantity: ${input.quantity}`,
     `Price: ${priceLabel}`,
     `Total Amount: ${totalLabel}`,
-    '',
-    'Order Status: Awaiting Confirmation',
   );
+
+  if (input.paymentMode === 'online') {
+    const typeLabel =
+      input.paymentMethodType === 'bank'
+        ? 'Bank Transfer'
+        : input.paymentMethodType === 'upi'
+          ? 'UPI'
+          : 'UPI / Bank';
+    const methodDetail = input.paymentMethodLabel?.trim()
+      ? `${input.paymentMethodLabel.trim()} (${typeLabel})`
+      : typeLabel;
+    lines.push('', `Payment Method: Online Payment - ${methodDetail}`);
+    if (input.transactionId?.trim()) {
+      lines.push(`Transaction ID / UTR: ${input.transactionId.trim()}`);
+    } else {
+      lines.push('Transaction ID / UTR: Pending (will share screenshot on WhatsApp)');
+    }
+    if (input.payerName?.trim()) {
+      lines.push(`Paid By: ${input.payerName.trim()}`);
+    }
+    if (input.paidAmount && input.paidAmount > 0) {
+      const paidLabel =
+        formatCurrencyPrice(input.paidAmount, currency) ?? `${input.paidAmount}`;
+      lines.push(`Amount Paid: ${paidLabel}`);
+    }
+    if (input.paymentDate?.trim()) {
+      lines.push(`Payment Date: ${input.paymentDate.trim()}`);
+    }
+    lines.push('Payment Status: Awaiting Seller Verification');
+  } else {
+    lines.push('', 'Payment Method: Cash on Delivery (COD)');
+  }
+
+  lines.push('', 'Order Status: Awaiting Confirmation');
 
   return lines.join('\n');
 }

@@ -19,7 +19,12 @@ import {
   setSellerWhatsappNumber,
   updateOrderRecord,
 } from '../db/catalogueDb';
-import type { OrderRecord, SellerSettings, VariantWithDetails } from '../types/catalogue';
+import type {
+  OrderPaymentMode,
+  OrderRecord,
+  SellerSettings,
+  VariantWithDetails,
+} from '../types/catalogue';
 import {
   formatCurrencyPrice,
   getShareReadyPhotoFile,
@@ -39,6 +44,7 @@ import {
 } from '../utils/whatsapp';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
+import { PaymentSelectionSection } from './PaymentSelectionSection';
 import { SIZE_PRESETS } from './ProductDetailsSection';
 
 interface BuyNowOrderSheetProps {
@@ -91,6 +97,14 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
   const [showPreview, setShowPreview] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
 
+  // Payment mode & transaction verification fields
+  const [paymentMode, setPaymentMode] = useState<OrderPaymentMode>('cod');
+  const [selectedMethodId, setSelectedMethodId] = useState('');
+  const [transactionId, setTransactionId] = useState('');
+  const [payerName, setPayerName] = useState('');
+  const [paidAmount, setPaidAmount] = useState('');
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
+
   useEffect(() => {
     if (!open || !initialVariant) return;
     setSelectedVariantId(initialVariant.id);
@@ -101,6 +115,11 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     setErrors({});
     setSavedOrder(null);
     setShowPreview(false);
+    setPaymentMode(sellerSettings?.codEnabled === false ? 'online' : 'cod');
+    setTransactionId('');
+    setPayerName('');
+    setPaidAmount('');
+    setPaymentDate(new Date().toISOString().slice(0, 10));
     setInlineSellerWa(sellerWhatsapp);
     setResolvedPrintNumber(formatDisplayPrintNumber(initialVariant.shareCode, initialVariant.designNumber));
     // Keep body scroll locked while sheet is open
@@ -148,6 +167,21 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
   const activeSellerNumber = (sellerSettings?.whatsappNumber || sellerWhatsapp).trim();
   const fmtPrice = (val: number) => formatCurrencyPrice(val, currency);
 
+  const codEnabled = sellerSettings?.codEnabled !== false;
+  const onlinePaymentEnabled = sellerSettings?.onlinePaymentEnabled !== false;
+  const activePaymentMethods = (sellerSettings?.paymentMethods ?? []).filter((m) => m.enabled);
+  const activePaymentMethod =
+    activePaymentMethods.find((m) => m.id === selectedMethodId) ?? activePaymentMethods[0] ?? null;
+  const effectivePaymentMode: OrderPaymentMode =
+    !codEnabled && onlinePaymentEnabled
+      ? 'online'
+      : !onlinePaymentEnabled && codEnabled
+        ? 'cod'
+        : paymentMode;
+  const parsedPaidAmount = Number(paidAmount);
+  const safePaidAmount =
+    Number.isFinite(parsedPaidAmount) && parsedPaidAmount > 0 ? parsedPaidAmount : undefined;
+
   const messagePreview = buildOrderWhatsAppMessage({
     customerName,
     mobileNumber,
@@ -168,6 +202,17 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     unitPrice,
     totalAmount,
     currency,
+    paymentMode: effectivePaymentMode,
+    paymentMethodType: effectivePaymentMode === 'online' ? activePaymentMethod?.type : undefined,
+    paymentMethodLabel:
+      effectivePaymentMode === 'online'
+        ? activePaymentMethod?.label ||
+          (activePaymentMethod?.type === 'bank' ? activePaymentMethod.bankName : 'UPI')
+        : undefined,
+    transactionId: effectivePaymentMode === 'online' ? transactionId.trim() : undefined,
+    payerName: effectivePaymentMode === 'online' ? payerName.trim() : undefined,
+    paidAmount: effectivePaymentMode === 'online' ? safePaidAmount : undefined,
+    paymentDate: effectivePaymentMode === 'online' ? paymentDate : undefined,
   });
 
   const clearFieldError = (field: string) => {
@@ -225,6 +270,14 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
     }
     if (safeQty < 1) {
       next.quantity = 'Quantity must be at least 1.';
+    }
+    if (effectivePaymentMode === 'online') {
+      const cleanUtr = transactionId.trim();
+      if (!cleanUtr) {
+        next.transactionId = 'UTR / Transaction ID is required for online payment.';
+      } else if (cleanUtr.length < 6) {
+        next.transactionId = 'Enter a valid UTR / Transaction ID (minimum 6 characters).';
+      }
     }
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -305,6 +358,17 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
         unitPrice,
         totalAmount,
         currency,
+        paymentMode: effectivePaymentMode,
+        paymentMethodType: effectivePaymentMode === 'online' ? activePaymentMethod?.type : undefined,
+        paymentMethodLabel:
+          effectivePaymentMode === 'online'
+            ? activePaymentMethod?.label ||
+              (activePaymentMethod?.type === 'bank' ? activePaymentMethod.bankName : 'UPI')
+            : undefined,
+        transactionId: effectivePaymentMode === 'online' ? transactionId.trim() : undefined,
+        payerName: effectivePaymentMode === 'online' ? payerName.trim() : undefined,
+        paidAmount: effectivePaymentMode === 'online' ? safePaidAmount : undefined,
+        paymentDate: effectivePaymentMode === 'online' ? paymentDate : undefined,
       });
 
       const payload = {
@@ -328,6 +392,22 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
         state: stateName.trim(),
         pinCode: digitsOnly(pinCode),
         sellerWhatsappNumber: activeSellerNumber,
+        paymentMode: effectivePaymentMode,
+        paymentMethodType: effectivePaymentMode === 'online' ? activePaymentMethod?.type : undefined,
+        paymentMethodLabel:
+          effectivePaymentMode === 'online'
+            ? activePaymentMethod?.label ||
+              (activePaymentMethod?.type === 'bank' ? activePaymentMethod.bankName : 'UPI')
+            : undefined,
+        transactionId:
+          effectivePaymentMode === 'online' ? transactionId.trim() || undefined : undefined,
+        payerName: effectivePaymentMode === 'online' ? payerName.trim() || undefined : undefined,
+        paidAmount: effectivePaymentMode === 'online' ? safePaidAmount : undefined,
+        paymentDate: effectivePaymentMode === 'online' ? paymentDate || undefined : undefined,
+        paymentStatus:
+          effectivePaymentMode === 'online'
+            ? ('awaiting_verification' as const)
+            : ('cod_pending' as const),
         messageText: finalMessage,
       };
 
@@ -909,6 +989,36 @@ export const BuyNowOrderSheet: React.FC<BuyNowOrderSheetProps> = ({
                   ) : null}
                 </div>
               </div>
+
+              {/* Payment Method: COD or Online Pay (UPI / Bank) + Transaction Proof */}
+              <PaymentSelectionSection
+                codEnabled={codEnabled}
+                onlinePaymentEnabled={onlinePaymentEnabled}
+                paymentMethods={activePaymentMethods}
+                paymentMode={effectivePaymentMode}
+                selectedMethodId={activePaymentMethod?.id ?? ''}
+                transactionId={transactionId}
+                payerName={payerName}
+                paidAmount={paidAmount}
+                paymentDate={paymentDate}
+                totalAmount={totalAmount}
+                currency={currency}
+                printNumber={printNumber}
+                onPaymentModeChange={(mode) => {
+                  setPaymentMode(mode);
+                  if (mode === 'cod') clearFieldError('transactionId');
+                }}
+                onSelectedMethodChange={setSelectedMethodId}
+                onTransactionIdChange={(val) => {
+                  setTransactionId(val);
+                  clearFieldError('transactionId');
+                }}
+                transactionIdError={errors.transactionId}
+                onPayerNameChange={setPayerName}
+                onPaidAmountChange={setPaidAmount}
+                onPaymentDateChange={setPaymentDate}
+                onNotify={onNotify}
+              />
 
               {/* Optional Message Preview */}
               <div className="rounded-2xl bg-white border border-[#E4E5EB] p-3.5 space-y-2">

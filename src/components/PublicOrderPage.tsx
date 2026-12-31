@@ -13,7 +13,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { db, getSellerSettings, saveOrderRecord } from '../db/catalogueDb';
-import type { DesignPhoto, SellerSettings } from '../types/catalogue';
+import type { DesignPhoto, OrderPaymentMode, SellerSettings } from '../types/catalogue';
 import {
   formatCurrencyPrice,
   getOriginalPhotoBlob,
@@ -35,6 +35,7 @@ import {
 } from '../utils/whatsapp';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
+import { PaymentSelectionSection } from './PaymentSelectionSection';
 import { SIZE_PRESETS } from './ProductDetailsSection';
 
 interface PublicOrderPageProps {
@@ -79,6 +80,16 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   const [copied, setCopied] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [sharingPhoto, setSharingPhoto] = useState(false);
+
+  // Payment selection & transaction details (never written into public URL)
+  const [paymentMode, setPaymentMode] = useState<OrderPaymentMode>(
+    payload.cod === false ? 'online' : 'cod',
+  );
+  const [selectedMethodId, setSelectedMethodId] = useState('');
+  const [transactionId, setTransactionId] = useState('');
+  const [payerName, setPayerName] = useState('');
+  const [paidAmount, setPaidAmount] = useState('');
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -180,6 +191,29 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
   const displayPrintNumber = activeColor.pn || payload.pn;
   const displayDesignNumber = activeColor.dn || payload.dn;
 
+  const codEnabled = payload.cod !== false && (localSettings ? localSettings.codEnabled !== false || payload.cod === true : true);
+  const onlinePaymentEnabled =
+    payload.on !== false &&
+    (localSettings ? localSettings.onlinePaymentEnabled !== false || payload.on === true : true);
+  const resolvedPaymentMethods = useMemo(() => {
+    if (payload.pm && payload.pm.length > 0) return payload.pm;
+    if (localSettings?.paymentMethods && localSettings.paymentMethods.length > 0) {
+      return localSettings.paymentMethods.filter((m) => m.enabled);
+    }
+    return [];
+  }, [payload.pm, localSettings?.paymentMethods]);
+  const activePaymentMethod =
+    resolvedPaymentMethods.find((m) => m.id === selectedMethodId) ?? resolvedPaymentMethods[0] ?? null;
+  const effectivePaymentMode: OrderPaymentMode =
+    !codEnabled && onlinePaymentEnabled
+      ? 'online'
+      : !onlinePaymentEnabled && codEnabled
+        ? 'cod'
+        : paymentMode;
+  const parsedPaidAmount = Number(paidAmount);
+  const safePaidAmount =
+    Number.isFinite(parsedPaidAmount) && parsedPaidAmount > 0 ? parsedPaidAmount : undefined;
+
   const orderMessage = useMemo(
     () =>
       buildOrderWhatsAppMessage({
@@ -201,6 +235,17 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
         unitPrice,
         totalAmount,
         currency,
+        paymentMode: effectivePaymentMode,
+        paymentMethodType: effectivePaymentMode === 'online' ? activePaymentMethod?.type : undefined,
+        paymentMethodLabel:
+          effectivePaymentMode === 'online'
+            ? activePaymentMethod?.label ||
+              (activePaymentMethod?.type === 'bank' ? activePaymentMethod.bankName : 'UPI')
+            : undefined,
+        transactionId: effectivePaymentMode === 'online' ? transactionId.trim() : undefined,
+        payerName: effectivePaymentMode === 'online' ? payerName.trim() : undefined,
+        paidAmount: effectivePaymentMode === 'online' ? safePaidAmount : undefined,
+        paymentDate: effectivePaymentMode === 'online' ? paymentDate : undefined,
       }),
     [
       customerName,
@@ -221,6 +266,14 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
       unitPrice,
       totalAmount,
       currency,
+      effectivePaymentMode,
+      activePaymentMethod?.type,
+      activePaymentMethod?.label,
+      activePaymentMethod?.bankName,
+      transactionId,
+      payerName,
+      safePaidAmount,
+      paymentDate,
     ],
   );
 
@@ -259,6 +312,14 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
       next.pinCode = 'PIN code is required.';
     } else if (!isValidPinCode(pinCode)) {
       next.pinCode = 'Enter a valid 6-digit PIN code.';
+    }
+    if (effectivePaymentMode === 'online') {
+      const cleanUtr = transactionId.trim();
+      if (!cleanUtr) {
+        next.transactionId = 'UTR / Transaction ID is required for online payment.';
+      } else if (cleanUtr.length < 6) {
+        next.transactionId = 'Enter a valid UTR / Transaction ID (minimum 6 characters).';
+      }
     }
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -345,6 +406,19 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
           state: stateName.trim(),
           pinCode: digitsOnly(pinCode),
           sellerWhatsappNumber: sellerWa,
+          paymentMode: effectivePaymentMode,
+          paymentMethodType: effectivePaymentMode === 'online' ? activePaymentMethod?.type : undefined,
+          paymentMethodLabel:
+            effectivePaymentMode === 'online'
+              ? activePaymentMethod?.label ||
+                (activePaymentMethod?.type === 'bank' ? activePaymentMethod.bankName : 'UPI')
+              : undefined,
+          transactionId: effectivePaymentMode === 'online' ? transactionId.trim() || undefined : undefined,
+          payerName: effectivePaymentMode === 'online' ? payerName.trim() || undefined : undefined,
+          paidAmount: effectivePaymentMode === 'online' ? safePaidAmount : undefined,
+          paymentDate: effectivePaymentMode === 'online' ? paymentDate || undefined : undefined,
+          paymentStatus:
+            effectivePaymentMode === 'online' ? 'awaiting_verification' : 'cod_pending',
           messageText: orderMessage,
         });
       }
@@ -863,10 +937,40 @@ export const PublicOrderPage: React.FC<PublicOrderPageProps> = ({
               </div>
 
               <p className="text-[11px] text-[#7F8594]">
-                Privacy: Your personal address is never stored in any public URL — it is sent only
-                when you manually press Send in WhatsApp.
+                Privacy: Your personal address and transaction details are never stored in any
+                public URL — they are sent only when you manually press Send in WhatsApp.
               </p>
             </section>
+
+            {/* Payment Method: COD or Online Pay (UPI / Bank) + Transaction Proof */}
+            <PaymentSelectionSection
+              codEnabled={codEnabled}
+              onlinePaymentEnabled={onlinePaymentEnabled}
+              paymentMethods={resolvedPaymentMethods}
+              paymentMode={effectivePaymentMode}
+              selectedMethodId={activePaymentMethod?.id ?? ''}
+              transactionId={transactionId}
+              payerName={payerName}
+              paidAmount={paidAmount}
+              paymentDate={paymentDate}
+              totalAmount={totalAmount}
+              currency={currency}
+              printNumber={displayPrintNumber}
+              onPaymentModeChange={(mode) => {
+                setPaymentMode(mode);
+                if (mode === 'cod') clearError('transactionId');
+              }}
+              onSelectedMethodChange={setSelectedMethodId}
+              onTransactionIdChange={(val) => {
+                setTransactionId(val);
+                clearError('transactionId');
+              }}
+              transactionIdError={errors.transactionId}
+              onPayerNameChange={setPayerName}
+              onPaidAmountChange={setPaidAmount}
+              onPaymentDateChange={setPaymentDate}
+              onNotify={showNotice}
+            />
           </form>
         )}
       </main>

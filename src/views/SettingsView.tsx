@@ -41,6 +41,7 @@ import { digitsOnly, isValidMobileNumber } from '../utils/whatsapp';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { OrderHistorySection } from '../components/OrderHistorySection';
+import { PaymentMethodsSettingsSection } from '../components/PaymentMethodsSettingsSection';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 
 interface SettingsViewProps {
@@ -234,6 +235,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setWaError(null);
     try {
       const next: SellerSettings = {
+        ...sellerSettings,
         whatsappNumber: cleaned,
         businessName: businessNameInput.trim(),
         currency: currencyInput || 'INR',
@@ -411,6 +413,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </form>
       </section>
+
+      {/* Payment Settings (COD, Multiple UPI & Bank Accounts) */}
+      <PaymentMethodsSettingsSection
+        sellerSettings={sellerSettings}
+        onSellerSettingsChange={onSellerSettingsChange}
+        onNotify={onNotify}
+      />
 
       {/* Order History */}
       <OrderHistorySection

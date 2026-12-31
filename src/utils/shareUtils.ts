@@ -1,4 +1,4 @@
-import type { SellerSettings, VariantWithDetails } from '../types/catalogue';
+import type { PaymentMethodConfig, SellerSettings, VariantWithDetails } from '../types/catalogue';
 import { guessColorHex } from './colors';
 import { formatCurrencyPrice, formatWatermarkCode } from './imageUtils';
 
@@ -19,7 +19,7 @@ export interface PublicOrderColorOption {
 
 /**
  * Strictly public product-only payload embedded in the reusable order link.
- * NEVER include customer personal information here.
+ * NEVER include customer personal information or transaction IDs here.
  */
 export interface PublicOrderLinkPayload {
   /** Schema version */
@@ -46,6 +46,12 @@ export interface PublicOrderLinkPayload {
   bn?: string;
   /** Business WhatsApp number for order routing */
   wa?: string;
+  /** Whether Cash on Delivery is allowed (default true) */
+  cod?: boolean;
+  /** Whether Online Payment (UPI/Bank) is allowed (default true) */
+  on?: boolean;
+  /** Seller's enabled UPI / Bank accounts for receiving payment */
+  pm?: PaymentMethodConfig[];
 }
 
 export function formatDisplayPrintNumber(rawCode?: string, fallback?: string): string {
@@ -162,6 +168,14 @@ export function buildPublicOrderPayload(
   if (price && price > 0) payload.p = price;
   if (settings.businessName.trim()) payload.bn = settings.businessName.trim().slice(0, 60);
   if (settings.whatsappNumber.trim()) payload.wa = settings.whatsappNumber.replace(/\D/g, '');
+  if (settings.codEnabled === false) payload.cod = false;
+  if (settings.onlinePaymentEnabled === false) payload.on = false;
+  if (settings.includePaymentsInLink !== false && settings.onlinePaymentEnabled !== false) {
+    const activeMethods = (settings.paymentMethods ?? []).filter((m) => m.enabled).slice(0, 6);
+    if (activeMethods.length > 0) {
+      payload.pm = activeMethods;
+    }
+  }
   return payload;
 }
 
@@ -172,9 +186,113 @@ export function encodeOrderLinkPayload(payload: PublicOrderLinkPayload): string 
   return utf8ToBase64Url(JSON.stringify(payload));
 }
 
+function encodePaySeg(raw?: string): string {
+  const cleaned = (raw || '').trim().replace(/[~|!]/g, ' ');
+  if (!cleaned) return '';
+  return encodeURIComponent(cleaned).replace(/%20/g, '+');
+}
+
+function encodePaymentSegment(payload: PublicOrderLinkPayload): string {
+  const codFlag = payload.cod === false ? '0' : '1';
+  const onFlag = payload.on === false ? '0' : '1';
+  const methods = (payload.pm ?? []).filter((m) => m.enabled).slice(0, 6);
+
+  if (codFlag === '1' && onFlag === '1' && methods.length === 0) {
+    return '';
+  }
+
+  const tokens: string[] = [`c${codFlag}o${onFlag}`];
+  for (const m of methods) {
+    if (m.type === 'upi' && m.upiId?.trim()) {
+      const fields = [
+        'u',
+        encodePaySeg(m.label),
+        encodePaySeg(m.upiId),
+        encodePaySeg(m.accountHolder),
+        encodePaySeg(m.note),
+      ];
+      while (fields.length > 3 && !fields[fields.length - 1]) fields.pop();
+      tokens.push(fields.join('!'));
+    } else if (m.type === 'bank' && m.accountNumber?.trim()) {
+      const fields = [
+        'b',
+        encodePaySeg(m.label),
+        encodePaySeg(m.bankName),
+        encodePaySeg(m.accountHolder),
+        encodePaySeg(m.accountNumber),
+        encodePaySeg(m.ifscCode),
+        encodePaySeg(m.branch),
+        encodePaySeg(m.note),
+      ];
+      while (fields.length > 5 && !fields[fields.length - 1]) fields.pop();
+      tokens.push(fields.join('!'));
+    }
+  }
+  return tokens.join('|');
+}
+
+function decodePaymentSegment(raw?: string): {
+  cod?: boolean;
+  on?: boolean;
+  pm?: PaymentMethodConfig[];
+} {
+  if (!raw || !raw.trim()) return {};
+  const tokens = raw.split('|').filter(Boolean);
+  if (tokens.length === 0) return {};
+
+  let cod: boolean | undefined;
+  let on: boolean | undefined;
+  const pm: PaymentMethodConfig[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (i === 0 && /^c[01]o[01]$/.test(tok)) {
+      if (tok[1] === '0') cod = false;
+      if (tok[3] === '0') on = false;
+      continue;
+    }
+    const parts = tok.split('!');
+    const kind = parts[0];
+    if (kind === 'u') {
+      const upiId = decodeShortSeg(parts[2] ?? '').trim().slice(0, 80);
+      if (!upiId) continue;
+      pm.push({
+        id: `link-upi-${pm.length}`,
+        type: 'upi',
+        label: decodeShortSeg(parts[1] ?? '').trim().slice(0, 50),
+        enabled: true,
+        upiId,
+        accountHolder: decodeShortSeg(parts[3] ?? '').trim().slice(0, 80) || undefined,
+        note: decodeShortSeg(parts[4] ?? '').trim().slice(0, 140) || undefined,
+      });
+    } else if (kind === 'b') {
+      const accountNumber = decodeShortSeg(parts[4] ?? '').trim().slice(0, 32);
+      if (!accountNumber) continue;
+      pm.push({
+        id: `link-bank-${pm.length}`,
+        type: 'bank',
+        label: decodeShortSeg(parts[1] ?? '').trim().slice(0, 50),
+        enabled: true,
+        bankName: decodeShortSeg(parts[2] ?? '').trim().slice(0, 80) || undefined,
+        accountHolder: decodeShortSeg(parts[3] ?? '').trim().slice(0, 80) || undefined,
+        accountNumber,
+        ifscCode: decodeShortSeg(parts[5] ?? '').trim().toUpperCase().slice(0, 16) || undefined,
+        branch: decodeShortSeg(parts[6] ?? '').trim().slice(0, 80) || undefined,
+        note: decodeShortSeg(parts[7] ?? '').trim().slice(0, 140) || undefined,
+      });
+    }
+  }
+
+  return {
+    ...(cod === false ? { cod: false } : {}),
+    ...(on === false ? { on: false } : {}),
+    ...(pm.length > 0 ? { pm: pm.slice(0, 6) } : {}),
+  };
+}
+
 /**
  * Ultra-compact database-free URL encoder.
- * Format: <pn>~<name>~<colors>~<price>~<sizes>~<wa>~<dn>~<bn>~<cu>
+ * Format: <pn>~<name>~<colors>~<price>~<sizes>~<wa>~<dn>~<bn>~<cu>~<payments>
  * Trailing empty fields are omitted so links stay very short & readable in WhatsApp.
  */
 export function encodeShortOrderPayload(payload: PublicOrderLinkPayload): string {
@@ -218,6 +336,7 @@ export function encodeShortOrderPayload(payload: PublicOrderLinkPayload): string
   const bnToken = encodeShortSeg((payload.bn || '').slice(0, 40));
   const cuRaw = (payload.cu || 'INR').trim().toUpperCase();
   const cuToken = cuRaw && cuRaw !== 'INR' ? encodeShortSeg(cuRaw.slice(0, 5)) : '';
+  const payToken = encodePaymentSegment(payload);
 
   const segments = [
     encodeShortSeg(basePn),
@@ -229,6 +348,7 @@ export function encodeShortOrderPayload(payload: PublicOrderLinkPayload): string
     dnToken,
     bnToken,
     cuToken,
+    payToken,
   ];
 
   while (segments.length > 1 && !segments[segments.length - 1]) {
@@ -239,7 +359,7 @@ export function encodeShortOrderPayload(payload: PublicOrderLinkPayload): string
 
 export function decodeShortOrderPayload(encoded: string): PublicOrderLinkPayload | null {
   try {
-    if (!encoded || encoded.length > 4000) return null;
+    if (!encoded || encoded.length > 6000) return null;
     const parts = encoded.split('~');
     const rawPn = decodeShortSeg(parts[0] ?? '').trim();
     const rawName = decodeShortSeg(parts[1] ?? '').trim();
@@ -303,6 +423,8 @@ export function decodeShortOrderPayload(encoded: string): PublicOrderLinkPayload
           .slice(0, 20)
       : [];
 
+    const paymentDecoded = decodePaymentSegment(parts[9]);
+
     return {
       v: 1,
       vid: '',
@@ -315,6 +437,7 @@ export function decodeShortOrderPayload(encoded: string): PublicOrderLinkPayload
       s: sizes,
       bn,
       wa,
+      ...paymentDecoded,
     };
   } catch {
     return null;
