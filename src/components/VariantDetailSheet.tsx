@@ -28,7 +28,11 @@ import {
   deleteCloudVariant,
   syncSingleVariantToCloud,
 } from '../utils/catalogueCloudSync';
-import type { LanguageMode, VariantWithDetails } from '../types/catalogue';
+import type {
+  LanguageMode,
+  ProductRatingSummary,
+  VariantWithDetails,
+} from '../types/catalogue';
 import { COLOR_PRESETS, guessColorHex } from '../utils/colors';
 import { t } from '../utils/i18n';
 import {
@@ -48,12 +52,16 @@ import { ColorDot } from './ColorDot';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PhotoLightbox } from './PhotoLightbox';
 import { ProductDetailsView } from './ProductDetailsSection';
+import { ProductReviewsSection } from './ProductReviewsSection';
+import { RatingBadge } from './RatingBadge';
 import { SuggestedProductsSection } from './SuggestedProductsSection';
 
 interface VariantDetailSheetProps {
   variant: VariantWithDetails | null;
   siblingVariants: VariantWithDetails[];
   allVariants?: VariantWithDetails[];
+  ratingSummaries?: Record<string, ProductRatingSummary>;
+  onRatingSummaryChange?: (mainDesignId: string, summary: ProductRatingSummary | null) => void;
   lang: LanguageMode;
   isLoggedIn?: boolean;
   onClose: () => void;
@@ -72,6 +80,8 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
   variant,
   siblingVariants,
   allVariants = [],
+  ratingSummaries,
+  onRatingSummaryChange,
   lang,
   isLoggedIn = false,
   onClose,
@@ -646,9 +656,13 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                     ) : null}
                   </div>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-base font-medium text-[#3A3E47]">
+                    <div className="flex flex-wrap items-center gap-2 text-base font-medium text-[#3A3E47]">
                       <ColorDot hex={variant.colorHex} size="lg" />
                       <span>{variant.colorName}</span>
+                      <RatingBadge
+                        summary={ratingSummaries?.[variant.mainDesign.id]}
+                        variant="inline"
+                      />
                     </div>
                     {variant.shareCode ? (
                       <button
@@ -794,6 +808,18 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
           </div>
         </div>
 
+        {/* Customer Ratings & Reviews */}
+        <div className="mx-auto max-w-5xl px-0.5 pt-3">
+          <ProductReviewsSection
+            mainDesignId={variant.mainDesign.id}
+            designNumbers={siblingVariants.map((s) => s.designNumber)}
+            lang={lang}
+            isLoggedIn={isLoggedIn}
+            onSummaryChange={onRatingSummaryChange}
+            onNotify={onNotify}
+          />
+        </div>
+
         {/* Similar & Suggested Products (cross-sell) */}
         {suggestedVariants.length > 0 ? (
           <div className="mx-auto max-w-5xl px-0.5 pt-4 pb-2">
@@ -805,6 +831,7 @@ export const VariantDetailSheet: React.FC<VariantDetailSheetProps> = ({
                   : 'Picked for you based on category, fabric & price'
               }
               variants={suggestedVariants}
+              ratingSummaries={ratingSummaries}
               onOpenVariant={(id) => (onSelectSuggested ? onSelectSuggested(id) : onSelectSibling(id))}
               onBuyNow={onBuyNow}
               onShareProduct={onShareProduct}

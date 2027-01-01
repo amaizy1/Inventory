@@ -4,6 +4,7 @@ import type {
   HeroPosterConfig,
   LanguageMode,
   MainDesignWithDetails,
+  ProductRatingSummary,
   VariantWithDetails,
 } from '../types/catalogue';
 import { t } from '../utils/i18n';
@@ -17,6 +18,7 @@ import { VariantCard } from '../components/VariantCard';
 interface HomeViewProps {
   mainGroups: MainDesignWithDetails[];
   allVariants: VariantWithDetails[];
+  ratingSummaries?: Record<string, ProductRatingSummary>;
   totalPhotoCount: number;
   totalPhotoBytes: number;
   availableColors: { name: string; hex: string; count: number }[];
@@ -40,6 +42,7 @@ interface HomeViewProps {
 export const HomeView: React.FC<HomeViewProps> = ({
   mainGroups,
   allVariants,
+  ratingSummaries,
   totalPhotoCount,
   totalPhotoBytes,
   availableColors,
@@ -149,6 +152,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   : 'Curated picks across categories & colors'
               }
               variants={suggestedVariants}
+              ratingSummaries={ratingSummaries}
               onOpenVariant={onOpenVariant}
               onBuyNow={onBuyNow}
               onShareProduct={onShareProduct}
@@ -177,6 +181,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <MainDesignCard
                   key={group.id}
                   group={group}
+                  ratingSummary={ratingSummaries?.[group.id]}
                   lang={lang}
                   onOpenGroup={() => onOpenMainDesign(group.id)}
                   onOpenVariant={onOpenVariant}
@@ -207,6 +212,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <VariantCard
                   key={variant.id}
                   variant={variant}
+                  ratingSummary={ratingSummaries?.[variant.mainDesignId]}
                   onClick={() => onOpenVariant(variant.id)}
                   onBuyNow={onBuyNow}
                   onShareProduct={onShareProduct}

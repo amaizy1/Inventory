@@ -3,6 +3,7 @@ import { Search as SearchIcon, X } from 'lucide-react';
 import type {
   LanguageMode,
   MainDesignWithDetails,
+  ProductRatingSummary,
   VariantWithDetails,
 } from '../types/catalogue';
 import { t } from '../utils/i18n';
@@ -14,6 +15,7 @@ import { VariantCard } from '../components/VariantCard';
 interface SearchViewProps {
   mainGroups: MainDesignWithDetails[];
   allVariants: VariantWithDetails[];
+  ratingSummaries?: Record<string, ProductRatingSummary>;
   availableColors: { name: string; hex: string; count: number }[];
   lang: LanguageMode;
   onOpenVariant: (variantId: string) => void;
@@ -27,6 +29,7 @@ type SearchScope = 'all' | 'numbers' | 'main';
 export const SearchView: React.FC<SearchViewProps> = ({
   mainGroups,
   allVariants,
+  ratingSummaries,
   availableColors,
   lang,
   onOpenVariant,
@@ -315,6 +318,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   <MainDesignCard
                     key={group.id}
                     group={group}
+                    ratingSummary={ratingSummaries?.[group.id]}
                     lang={lang}
                     onOpenGroup={() => onOpenMainDesign(group.id)}
                     onOpenVariant={onOpenVariant}
@@ -347,6 +351,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   <VariantCard
                     key={variant.id}
                     variant={variant}
+                    ratingSummary={ratingSummaries?.[variant.mainDesignId]}
                     onClick={() => onOpenVariant(variant.id)}
                     onBuyNow={onBuyNow}
                     onShareProduct={onShareProduct}

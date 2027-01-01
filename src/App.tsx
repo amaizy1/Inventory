@@ -30,6 +30,7 @@ import type {
   LanguageMode,
   MainDesignWithDetails,
   NavTab,
+  ProductRatingSummary,
   SellerSettings,
   VariantWithDetails,
 } from './types/catalogue';
@@ -54,6 +55,7 @@ import {
   fetchCloudVariantPhotos,
   type CloudStorefrontData,
 } from './utils/catalogueCloudSync';
+import { buildRatingSummaryMap, fetchAllProductReviews } from './utils/reviews';
 import { AddDesignSheet } from './components/AddDesignSheet';
 import { AdminAuthModal } from './components/AdminAuthModal';
 import { AskSellerSheet } from './components/AskSellerSheet';
@@ -127,6 +129,22 @@ export default function App() {
   const [cloudStorefront, setCloudStorefront] = useState<CloudStorefrontData | null>(null);
   const [cloudFullPhotos, setCloudFullPhotos] = useState<Record<string, DesignPhoto[]>>({});
   const [heroPoster, setHeroPoster] = useState<HeroPosterConfig | null>(() => loadLocalHeroPoster());
+  const [ratingSummaries, setRatingSummaries] = useState<Record<string, ProductRatingSummary>>({});
+
+  const handleRatingSummaryChange = useCallback(
+    (mainDesignId: string, summary: ProductRatingSummary | null) => {
+      setRatingSummaries((prev) => {
+        if (!summary || summary.count <= 0) {
+          if (!(mainDesignId in prev)) return prev;
+          const next = { ...prev };
+          delete next[mainDesignId];
+          return next;
+        }
+        return { ...prev, [mainDesignId]: summary };
+      });
+    },
+    [],
+  );
 
   // Track navigation depth so on-screen back/close buttons never exit the app
   const depthRef = useRef(0);
@@ -408,20 +426,25 @@ export default function App() {
     };
   }, []);
 
-  // Load live online E-commerce storefront (products, thumbnails, categories & payment settings)
+  // Load live online E-commerce storefront (products, thumbnails, categories, payment settings & customer ratings)
   useEffect(() => {
     let cancelled = false;
-    void Promise.allSettled([fetchPublicStoreConfig(), fetchCloudStorefront()]).then(
-      ([cfgRes, storeRes]) => {
-        if (cancelled) return;
-        if (cfgRes.status === 'fulfilled' && cfgRes.value) {
-          setCloudConfig(cfgRes.value);
-        }
-        if (storeRes.status === 'fulfilled' && storeRes.value) {
-          setCloudStorefront(storeRes.value);
-        }
-      },
-    );
+    void Promise.allSettled([
+      fetchPublicStoreConfig(),
+      fetchCloudStorefront(),
+      fetchAllProductReviews(),
+    ]).then(([cfgRes, storeRes, reviewsRes]) => {
+      if (cancelled) return;
+      if (cfgRes.status === 'fulfilled' && cfgRes.value) {
+        setCloudConfig(cfgRes.value);
+      }
+      if (storeRes.status === 'fulfilled' && storeRes.value) {
+        setCloudStorefront(storeRes.value);
+      }
+      if (reviewsRes.status === 'fulfilled' && reviewsRes.value) {
+        setRatingSummaries(buildRatingSummaryMap(reviewsRes.value));
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -1011,6 +1034,7 @@ export default function App() {
               <HomeView
                 mainGroups={mainGroups}
                 allVariants={allVariants}
+                ratingSummaries={ratingSummaries}
                 totalPhotoCount={effectivePhotos.length}
                 totalPhotoBytes={totalPhotoBytes}
                 availableColors={availableColors}
@@ -1082,6 +1106,7 @@ export default function App() {
               <DesignsView
                 mainGroups={mainGroups}
                 allVariants={allVariants}
+                ratingSummaries={ratingSummaries}
                 availableColors={availableColors}
                 viewMode={designsViewMode}
                 selectedColor={designsColorFilter}
@@ -1103,6 +1128,7 @@ export default function App() {
               <SearchView
                 mainGroups={mainGroups}
                 allVariants={allVariants}
+                ratingSummaries={ratingSummaries}
                 availableColors={availableColors}
                 lang={lang}
                 onOpenVariant={openVariantSheet}
@@ -1206,6 +1232,8 @@ export default function App() {
         variant={activeVariant}
         siblingVariants={siblingVariants}
         allVariants={allVariants}
+        ratingSummaries={ratingSummaries}
+        onRatingSummaryChange={handleRatingSummaryChange}
         lang={lang}
         isLoggedIn={isLoggedIn}
         lightboxOpen={lightboxOpen}
@@ -1233,6 +1261,8 @@ export default function App() {
         group={activeGroup}
         allMainDesigns={mainGroups}
         allVariants={allVariants}
+        ratingSummaries={ratingSummaries}
+        onRatingSummaryChange={handleRatingSummaryChange}
         categories={categories}
         storeName={effectiveSellerSettings.businessName}
         lang={lang}

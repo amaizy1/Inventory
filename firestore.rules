@@ -335,6 +335,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'orderCode', 'mobileHash', 'emailHash',
+          'mainDesignId', 'variantId',
           'designNumber', 'shareCode', 'productName',
           'color', 'size', 'quantity', 'totalAmount', 'currency',
           'city', 'state', 'paymentMode', 'paymentStatus',
@@ -344,6 +345,8 @@ service cloud.firestore {
         && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 32
         && data.mobileHash is string && data.mobileHash.matches('^[a-f0-9]{64}$')
         && (!('emailHash' in data) || (data.emailHash is string && data.emailHash.matches('^[a-f0-9]{64}$')))
+        && isOptionalString(data, 'mainDesignId', 128)
+        && isOptionalString(data, 'variantId', 128)
         && data.designNumber is string && data.designNumber.size() >= 1 && data.designNumber.size() <= 80
         && isOptionalString(data, 'shareCode', 40)
         && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
@@ -431,6 +434,43 @@ service cloud.firestore {
         && (!('repliedAt' in data) || data.repliedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidProductReview(data) {
+      return data.keys().hasAll([
+          'mainDesignId', 'rating', 'reviewerName',
+          'verifiedPurchase', 'buyerOrderCode', 'buyerMobileHash', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'mainDesignId', 'variantId', 'designNumber', 'colorName',
+          'rating', 'reviewerName', 'title', 'comment',
+          'verifiedPurchase', 'buyerOrderCode', 'buyerMobileHash', 'createdAt'
+        ])
+        && isValidId(data.mainDesignId)
+        && (!('variantId' in data) || isValidId(data.variantId))
+        && isOptionalString(data, 'designNumber', 80)
+        && isOptionalString(data, 'colorName', 80)
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 60
+        && isOptionalString(data, 'title', 80)
+        && isOptionalString(data, 'comment', 600)
+        && data.verifiedPurchase == true
+        && data.buyerOrderCode is string && data.buyerOrderCode.size() >= 4 && data.buyerOrderCode.size() <= 32
+        && data.buyerMobileHash is string && data.buyerMobileHash.matches('^[a-f0-9]{64}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isVerifiedBuyerOrder(reviewId, data) {
+      let trackingPath = /databases/$(database)/documents/order_tracking/$(reviewId);
+      let tracking = get(trackingPath).data;
+      return exists(trackingPath)
+        && tracking.orderCode == data.buyerOrderCode
+        && tracking.mobileHash == data.buyerMobileHash
+        && tracking.status in ['delivered', 'return_requested', 'return_approved', 'returned', 'refunded']
+        && (
+          ('mainDesignId' in tracking && tracking.mainDesignId is string && tracking.mainDesignId.size() >= 1 && tracking.mainDesignId == data.mainDesignId)
+          || (!('mainDesignId' in tracking) && 'designNumber' in data && data.designNumber is string && data.designNumber == tracking.designNumber)
+        );
     }
 
     // ---- Store Public Config (/store/public_config) ----
@@ -574,6 +614,21 @@ service cloud.firestore {
         && isValidInquiryTrackingBase(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // ---- Public Verified-Buyer Product Ratings & Reviews (/product_reviews/{reviewId}) ----
+    // Document ID MUST match a delivered /order_tracking/{orderId} document (1 review per order).
+    // Verifies orderCode, SHA-256 mobileHash, delivered/received status, and matching product on the server.
+    // Zero raw PII (no raw phone, email, or address). Immutable create; owner-only delete moderation.
+    match /product_reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 200);
+      allow create: if isValidId(reviewId)
+        && isValidProductReview(incoming())
+        && incoming().createdAt == request.time
+        && isVerifiedBuyerOrder(reviewId, incoming());
+      allow update: if false;
+      allow delete: if isValidId(reviewId) && isAdmin();
     }
   }
 }

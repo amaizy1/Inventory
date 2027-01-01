@@ -1,14 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Layers, Share2, ShoppingBag } from 'lucide-react';
-import type { LanguageMode, MainDesignWithDetails } from '../types/catalogue';
+import type {
+  LanguageMode,
+  MainDesignWithDetails,
+  ProductRatingSummary,
+} from '../types/catalogue';
 import { t } from '../utils/i18n';
 import { formatPrice } from '../utils/imageUtils';
 import { getDisplayAltText } from '../utils/seo';
 import { hasPhotoMedia } from '../utils/cloudinary';
 import { BlobImage } from './BlobImage';
+import { RatingBadge } from './RatingBadge';
 
 interface MainDesignCardProps {
   group: MainDesignWithDetails;
+  ratingSummary?: ProductRatingSummary | null;
   lang: LanguageMode;
   onOpenGroup: () => void;
   onOpenVariant?: (variantId: string) => void;
@@ -20,6 +26,7 @@ const MAX_VISIBLE_SWATCHES = 4;
 
 export const MainDesignCard: React.FC<MainDesignCardProps> = ({
   group,
+  ratingSummary,
   lang,
   onOpenGroup,
   onBuyNow,
@@ -96,6 +103,14 @@ export const MainDesignCard: React.FC<MainDesignCardProps> = ({
           className="h-full w-full"
           imgClassName="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
         />
+
+        {ratingSummary && ratingSummary.count > 0 ? (
+          <RatingBadge
+            summary={ratingSummary}
+            variant="overlay"
+            className="absolute bottom-1.5 left-1.5"
+          />
+        ) : null}
 
         {variantCount > 1 ? (
           <div className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 rounded-[2px] bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#14161A] backdrop-blur-xs tabular-nums">

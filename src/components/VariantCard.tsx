@@ -1,13 +1,15 @@
 import React from 'react';
 import { Images, Share2, ShoppingBag } from 'lucide-react';
-import type { VariantWithDetails } from '../types/catalogue';
+import type { ProductRatingSummary, VariantWithDetails } from '../types/catalogue';
 import { formatPrice } from '../utils/imageUtils';
 import { getDisplayAltText } from '../utils/seo';
 import { BlobImage } from './BlobImage';
 import { ColorDot } from './ColorDot';
+import { RatingBadge } from './RatingBadge';
 
 interface VariantCardProps {
   variant: VariantWithDetails;
+  ratingSummary?: ProductRatingSummary | null;
   onClick: () => void;
   onBuyNow?: (variantId: string) => void;
   onShareProduct?: (variantId: string) => void;
@@ -16,6 +18,7 @@ interface VariantCardProps {
 
 export const VariantCard: React.FC<VariantCardProps> = ({
   variant,
+  ratingSummary,
   onClick,
   onBuyNow,
   onShareProduct,
@@ -46,6 +49,13 @@ export const VariantCard: React.FC<VariantCardProps> = ({
             className="h-full w-full"
             imgClassName="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
           />
+          {ratingSummary && ratingSummary.count > 0 ? (
+            <RatingBadge
+              summary={ratingSummary}
+              variant="overlay"
+              className="absolute bottom-1.5 left-1.5"
+            />
+          ) : null}
           {photoCount > 1 ? (
             <div className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 rounded-[2px] bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#14161A] backdrop-blur-xs tabular-nums">
               <Images className="h-2.5 w-2.5" />

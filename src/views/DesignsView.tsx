@@ -4,6 +4,7 @@ import type {
   DesignsViewMode,
   LanguageMode,
   MainDesignWithDetails,
+  ProductRatingSummary,
   SortOption,
   VariantWithDetails,
 } from '../types/catalogue';
@@ -16,6 +17,7 @@ import { VariantCard } from '../components/VariantCard';
 interface DesignsViewProps {
   mainGroups: MainDesignWithDetails[];
   allVariants: VariantWithDetails[];
+  ratingSummaries?: Record<string, ProductRatingSummary>;
   availableColors: { name: string; hex: string; count: number }[];
   viewMode: DesignsViewMode;
   selectedColor: string;
@@ -35,6 +37,7 @@ interface DesignsViewProps {
 export const DesignsView: React.FC<DesignsViewProps> = ({
   mainGroups,
   allVariants,
+  ratingSummaries,
   availableColors,
   viewMode,
   selectedColor,
@@ -273,6 +276,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
               <VariantCard
                 key={variant.id}
                 variant={variant}
+                ratingSummary={ratingSummaries?.[variant.mainDesignId]}
                 onClick={() => onOpenVariant(variant.id)}
                 onBuyNow={onBuyNow}
                 onShareProduct={onShareProduct}
@@ -290,6 +294,7 @@ export const DesignsView: React.FC<DesignsViewProps> = ({
             <MainDesignCard
               key={group.id}
               group={group}
+              ratingSummary={ratingSummaries?.[group.id]}
               lang={lang}
               onOpenGroup={() => onOpenMainDesign(group.id)}
               onOpenVariant={onOpenVariant}

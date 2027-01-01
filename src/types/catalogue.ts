@@ -235,6 +235,8 @@ export interface OrderRecord {
 export interface PublicOrderTrackingRecord {
   id: string;
   orderCode: string;
+  mainDesignId?: string;
+  variantId?: string;
   designNumber: string;
   shareCode?: string;
   productName: string;
@@ -350,3 +352,25 @@ export interface ColorPreset {
   hi: string;
   hex: string;
 }
+
+export interface ProductReview {
+  id: string;
+  mainDesignId: string;
+  variantId?: string;
+  designNumber?: string;
+  colorName?: string;
+  rating: number;
+  reviewerName: string;
+  title?: string;
+  comment?: string;
+  verifiedPurchase: boolean;
+  createdAt: string;
+}
+
+export interface ProductRatingSummary {
+  mainDesignId: string;
+  average: number;
+  count: number;
+  distribution: [number, number, number, number, number];
+}
+

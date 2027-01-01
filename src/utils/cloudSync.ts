@@ -409,6 +409,8 @@ export async function submitCloudOrder(input: SubmitCloudOrderInput): Promise<{
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    if (input.mainDesignId?.trim()) trackingPayload.mainDesignId = clampStr(input.mainDesignId, 128);
+    if (input.variantId?.trim()) trackingPayload.variantId = clampStr(input.variantId, 128);
     if (input.shareCode?.trim()) trackingPayload.shareCode = clampStr(input.shareCode, 40);
     if (validEmail) {
       trackingPayload.emailHash = await sha256Hex(normalizeEmailForHash(validEmail));
@@ -568,6 +570,8 @@ async function upsertTrackingDocForOrder(
     updatedAt: serverTimestamp(),
   };
 
+  if (order.mainDesignId?.trim()) trackingPayload.mainDesignId = clampStr(order.mainDesignId, 128);
+  if (order.variantId?.trim()) trackingPayload.variantId = clampStr(order.variantId, 128);
   if (order.shareCode?.trim()) trackingPayload.shareCode = clampStr(order.shareCode, 40);
   if (order.customerEmail && isValidEmail(order.customerEmail)) {
     trackingPayload.emailHash = await sha256Hex(normalizeEmailForHash(order.customerEmail));
@@ -735,6 +739,8 @@ export async function trackOrdersByLookup(
     return {
       id: docSnap.id,
       orderCode: typeof d.orderCode === 'string' ? d.orderCode : docSnap.id.slice(0, 8).toUpperCase(),
+      mainDesignId: typeof d.mainDesignId === 'string' && d.mainDesignId.trim() ? d.mainDesignId : undefined,
+      variantId: typeof d.variantId === 'string' && d.variantId.trim() ? d.variantId : undefined,
       designNumber: typeof d.designNumber === 'string' ? d.designNumber : '',
       shareCode: typeof d.shareCode === 'string' ? d.shareCode : undefined,
       productName: typeof d.productName === 'string' ? d.productName : '',

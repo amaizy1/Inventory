@@ -356,6 +356,15 @@ export const TrackOrderSheet: React.FC<TrackOrderSheetProps> = ({
                   </div>
                 ) : null}
 
+                {/* Verified Review Tip for Delivered Orders */}
+                {order.status === 'delivered' ? (
+                  <div className="rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-2 text-[11px] font-medium text-[#047857]">
+                    Delivered! Open this product and tap <strong>Rate Product</strong> using{' '}
+                    <span className="font-mono font-bold">{order.orderCode}</span> and your mobile
+                    number to post a verified review.
+                  </div>
+                ) : null}
+
                 {/* Footer Info & WhatsApp Help / Return Request */}
                 <div className="pt-2 border-t border-[#EFEFF4] flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[11px] text-[#7F8594]">

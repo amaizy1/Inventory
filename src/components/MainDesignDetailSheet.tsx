@@ -23,6 +23,7 @@ import type {
   GarmentDetails,
   LanguageMode,
   MainDesignWithDetails,
+  ProductRatingSummary,
   ProductSeoData,
   VariantWithDetails,
 } from '../types/catalogue';
@@ -40,12 +41,16 @@ import {
   ProductDetailsEditor,
   ProductDetailsView,
 } from './ProductDetailsSection';
+import { ProductReviewsSection } from './ProductReviewsSection';
 import { ProductSeoEditor } from './ProductSeoEditor';
+import { RatingBadge } from './RatingBadge';
 import { SuggestedProductsSection } from './SuggestedProductsSection';
 
 interface MainDesignDetailSheetProps {
   group: MainDesignWithDetails | null;
   allVariants?: VariantWithDetails[];
+  ratingSummaries?: Record<string, ProductRatingSummary>;
+  onRatingSummaryChange?: (mainDesignId: string, summary: ProductRatingSummary | null) => void;
   categories?: CategoryDefinition[];
   allMainDesigns?: MainDesignWithDetails[];
   storeName?: string;
@@ -62,6 +67,8 @@ interface MainDesignDetailSheetProps {
 export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
   group,
   allVariants = [],
+  ratingSummaries,
+  onRatingSummaryChange,
   categories = [],
   allMainDesigns = [],
   storeName,
@@ -357,6 +364,10 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                       {group.category}
                     </span>
                   ) : null}
+                  <RatingBadge
+                    summary={ratingSummaries?.[group.id]}
+                    variant="inline"
+                  />
                   {isLoggedIn && seoScore ? (
                     <button
                       type="button"
@@ -565,6 +576,18 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
             )}
           </div>
 
+          {/* Customer Ratings & Reviews */}
+          <div className="pt-2">
+            <ProductReviewsSection
+              mainDesignId={group.id}
+              designNumbers={group.variants.map((v) => v.designNumber)}
+              lang={lang}
+              isLoggedIn={isLoggedIn}
+              onSummaryChange={onRatingSummaryChange}
+              onNotify={onNotify}
+            />
+          </div>
+
           {suggestedVariants.length > 0 ? (
             <div className="pt-3">
               <SuggestedProductsSection
@@ -575,6 +598,7 @@ export const MainDesignDetailSheet: React.FC<MainDesignDetailSheetProps> = ({
                     : 'Explore more matching designs from our store'
                 }
                 variants={suggestedVariants}
+                ratingSummaries={ratingSummaries}
                 onOpenVariant={onOpenVariant}
                 onBuyNow={onBuyNow}
                 onShareProduct={onShareProduct}

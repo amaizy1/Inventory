@@ -1,12 +1,13 @@
 import React from 'react';
 import { ChevronRight, Sparkles } from 'lucide-react';
-import type { VariantWithDetails } from '../types/catalogue';
+import type { ProductRatingSummary, VariantWithDetails } from '../types/catalogue';
 import { VariantCard } from './VariantCard';
 
 interface SuggestedProductsSectionProps {
   title: string;
   subtitle?: string;
   variants: VariantWithDetails[];
+  ratingSummaries?: Record<string, ProductRatingSummary>;
   onOpenVariant: (variantId: string) => void;
   onBuyNow?: (variantId: string) => void;
   onShareProduct?: (variantId: string) => void;
@@ -19,6 +20,7 @@ export const SuggestedProductsSection: React.FC<SuggestedProductsSectionProps> =
   title,
   subtitle,
   variants,
+  ratingSummaries,
   onOpenVariant,
   onBuyNow,
   onShareProduct,
@@ -62,6 +64,7 @@ export const SuggestedProductsSection: React.FC<SuggestedProductsSectionProps> =
           <VariantCard
             key={item.id}
             variant={item}
+            ratingSummary={ratingSummaries?.[item.mainDesignId]}
             onClick={() => onOpenVariant(item.id)}
             onBuyNow={onBuyNow}
             onShareProduct={onShareProduct}

@@ -129,7 +129,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={isAuthenticated ? 'Owner Account' : 'Owner Login'}
+      aria-label={isAuthenticated ? 'Account' : 'Login'}
       onClick={onClose}
     >
       <div
@@ -151,12 +151,12 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-[#14161A] truncate">
-                {isAuthenticated ? 'Owner Logged In' : 'Owner Login'}
+                {isAuthenticated ? 'Signed In' : 'Login'}
               </h2>
               <p className="text-xs text-[#7F8594]">
                 {isAuthenticated
                   ? `Signed in as ${adminUsername}`
-                  : 'Only the store owner can add designs or open settings'}
+                  : 'Enter your account credentials to continue'}
               </p>
             </div>
           </div>
@@ -206,18 +206,16 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
           <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 text-xs leading-relaxed text-[#92400E] space-y-1.5">
             <p className="font-bold">Login server unavailable</p>
             <p>
-              Owner sign-in requires the live app server. Customers can still browse designs, share
-              products, and place WhatsApp orders — no visitor can create an account or edit
-              designs.
+              Sign-in requires the live app server. You can continue browsing designs and placing
+              orders normally.
             </p>
           </div>
         ) : !isConfigured ? (
           <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 text-xs leading-relaxed text-[#92400E] space-y-2">
-            <p className="font-bold">Owner credentials not set yet</p>
+            <p className="font-bold">Login credentials not set yet</p>
             <p>
-              Public account creation is disabled so nobody else can claim this app. Set these two
-              variables in <strong>Vercel → Settings → Environment Variables</strong> (or AI Studio{' '}
-              <strong>Secrets</strong>):
+              Account setup is disabled for visitors. Configure these two variables in your server
+              environment settings:
             </p>
             <div className="rounded-lg bg-white/80 border border-[#FDE68A] px-2.5 py-2 font-mono text-[11px] text-[#78350F]">
               <div>ADMIN_USERNAME</div>
@@ -229,7 +227,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
             <div>
               <label className="block text-xs font-semibold text-[#555963] mb-1">
-                Owner User ID
+                User ID
               </label>
               <div className="relative">
                 <User className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7F8594]" />
@@ -299,7 +297,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
             </button>
 
             <p className="text-[11px] leading-relaxed text-[#7F8594] text-center">
-              Self-registration is disabled. Credentials are verified privately on the server.
+              Credentials are verified privately on the server.
             </p>
           </form>
         )}

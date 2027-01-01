@@ -216,6 +216,63 @@ async function runEqualQuery(
   }
 }
 
+async function fetchAggregateRating(
+  cfg: FirestoreProjectConfig,
+  mainDesignId: string,
+): Promise<{ ratingValue: number; reviewCount: number } | null> {
+  if (!ID_RE.test(mainDesignId)) return null;
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents:runQuery`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'product_reviews' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'mainDesignId' },
+              op: 'EQUAL',
+              value: { stringValue: mainDesignId },
+            },
+          },
+          select: {
+            fields: [{ fieldPath: 'rating' }, { fieldPath: 'verifiedPurchase' }],
+          },
+          limit: 200,
+        },
+      }),
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const rows = (await resp.json()) as Array<{
+      document?: { fields?: Record<string, unknown> };
+    }>;
+    let sum = 0;
+    let count = 0;
+    for (const row of rows) {
+      const vp = row.document?.fields?.verifiedPurchase as { booleanValue?: unknown } | undefined;
+      if (vp?.booleanValue !== true) continue;
+      const val = Math.round(getNumberField(row.document?.fields, 'rating'));
+      if (val >= 1 && val <= 5) {
+        sum += val;
+        count += 1;
+      }
+    }
+    if (count === 0) return null;
+    return {
+      ratingValue: Math.round((sum / count) * 10) / 10,
+      reviewCount: count,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.statusCode = 405;
@@ -261,6 +318,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   let imageWidth = 512;
   let imageHeight = 512;
   let resolvedPhotoId = photoId;
+  let resolvedMainDesignId = '';
+  let aggregateRating: { ratingValue: number; reviewCount: number } | null = null;
   let hasResolvedDesign = false;
 
   if (cfg) {
@@ -341,6 +400,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       variantId = resolvedVariant.id;
       const vFields = resolvedVariant.fields;
       const mainDesignId = getStringField(vFields, 'mainDesignId');
+      if (mainDesignId && ID_RE.test(mainDesignId)) resolvedMainDesignId = mainDesignId;
       printCode =
         getStringField(vFields, 'shareCode').trim().toUpperCase() ||
         getStringField(vFields, 'designNumber').trim().toUpperCase() ||
@@ -421,6 +481,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       }
     } else if (prefetchedDesign?.fields) {
       hasResolvedDesign = true;
+      resolvedMainDesignId = prefetchedDesign.id;
       const dFields = prefetchedDesign.fields;
       const dTitle =
         getStringField(dFields, 'title').trim() ||
@@ -443,6 +504,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       seoKeywords = Array.from(new Set([focusKw, ...secondaryKws, ...seoTags].filter(Boolean)));
     } else if (resolvedPhotoId) {
       imageUrl = `${origin}/api/og/image?p=${encodeURIComponent(resolvedPhotoId)}`;
+    }
+
+    if (resolvedMainDesignId) {
+      aggregateRating = await fetchAggregateRating(cfg, resolvedMainDesignId);
     }
   }
 
@@ -506,6 +571,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
                   priceCurrency: (currency || 'INR').toUpperCase(),
                   price: String(price),
                   availability: 'https://schema.org/InStock',
+                },
+              }
+            : {}),
+          ...(aggregateRating && aggregateRating.reviewCount > 0
+            ? {
+                aggregateRating: {
+                  '@type': 'AggregateRating',
+                  ratingValue: aggregateRating.ratingValue.toFixed(1),
+                  reviewCount: aggregateRating.reviewCount,
+                  bestRating: '5',
+                  worstRating: '1',
                 },
               }
             : {}),
